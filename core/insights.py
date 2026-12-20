@@ -40,8 +40,7 @@ def read(path):
                     x=float(row[k].strip().replace(',','.'))
                     if not math.isfinite(x) or x<0 or (limit and x>limit):raise ValueError(k)
                     return x
-                channel=row['channel'].strip().upper()
-                project_channel(channel)
+                channel=project_channel(row['channel'])
                 seconds=number('seconds')
                 views=number('views')
                 age=number('age_hours')

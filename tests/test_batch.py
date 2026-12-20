@@ -23,7 +23,7 @@ def good_plan():
     return dict(peggy_version=2, cold_open="move", opening_seconds=4, seconds=64,
                 opening_profile=dict(required=True, sections=1, source_frames=[900, 1020]),
                 spans=[[900, 1020], [0, 900], [1020, 1920]], caption_style="peggy-original",
-                caption_max_words=6, portrait=dict(style="Peggy", phrases=42))
+                score=dict(total=91), caption_max_words=6, portrait=dict(style="Peggy", phrases=42))
 
 
 class Batch(unittest.TestCase):
@@ -34,18 +34,30 @@ class Batch(unittest.TestCase):
         self.path = self.root / "queue.csv"
 
     def jobs(self, lines):
-        self.path.write_text("channel,source,count,topic\n" + lines, encoding="utf-8-sig")
+        self.path.write_text("channel,source,min_score,topic\n" + lines, encoding="utf-8-sig")
         return batch.read_jobs(self.path)
 
-    def test_template_all_40_channels(self):
+    def test_template_custom_channels(self):
         template = batch.ROOT / "examples" / "channels.csv"
         with template.open(encoding="utf-8-sig", newline="") as f:
             rows = list(csv.DictReader(f))
-        lines = "".join(f"{row['channel']},spotify:episode:{i:022},{row['count']},\n"
+        lines = "".join(f"{row['channel']},spotify:episode:{i:022},{row['min_score']},\n"
                         for i, row in enumerate(rows, 1))
         jobs = self.jobs(lines)
-        self.assertEqual([j.channel for j in jobs], [f"K{i}" for i in range(17, 57)])
-        self.assertEqual(sum(j.count for j in jobs), 360)
+        self.assertEqual([j.channel for j in jobs], ["Podcast A", "Podcast B"])
+        self.assertEqual({j.min_score for j in jobs}, {70})
+
+    def test_no_channel_required(self):
+        self.path.write_text("source\n" + URL + "\n", encoding="utf8")
+        job, = batch.read_jobs(self.path)
+        self.assertEqual((job.channel, job.min_score), ("Video-01", 70))
+
+    def test_labels(self):
+        job, = self.jobs(f"Chuyện đêm,{URL},,\n")
+        self.assertEqual(job.channel,"Chuyện đêm")
+        for name in ("..", "CON", "aux.csv", "track.", "a/b", "NUL", "a:b"):
+            with self.assertRaises(ValueError):
+                self.jobs(f"{name},{URL},,\n")
 
     def test_duplicate_episode(self):
         with self.assertRaisesRegex(ValueError, "trùng tập"):
@@ -55,8 +67,8 @@ class Batch(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "trùng mã"):
             self.jobs(f"k45,{URL},1,\nK45,spotify:episode:{SHOW},1,\n")
 
-    def test_refuse_unsafe_channel_or_invalid_count(self):
-        for channel, n in [("../K10", 1), ("K25", 0), ("K45", 21)]:
+    def test_refuse_unsafe_channel_or_invalid_score(self):
+        for channel, n in [("../K10", 1), ("K25", -1), ("K45", 101)]:
             with self.assertRaises(ValueError):
                 self.jobs(f"{channel},{URL},{n},\n")
 
@@ -66,7 +78,7 @@ class Batch(unittest.TestCase):
             self.jobs("K56,episode.mp4,,\n")
         (self.root / "episode.en.srt").touch()
         job, = self.jobs("K56,episode.mp4,,\nK17,,9,\n")
-        self.assertEqual(job.count, 9)
+        self.assertEqual(job.min_score, 70)
         self.assertEqual(Path(job.source), self.root / "episode.mp4")
 
     def test_registry_tab_and_ids(self):
@@ -114,12 +126,15 @@ class Batch(unittest.TestCase):
         out = self.root / "result"
         def render(cmd, **kwargs):
             self.assertIn("--check-speakers", cmd)
+            self.assertNotIn("--count", cmd)
+            self.assertIn("--min-score", cmd)
             self.assertEqual(cmd[cmd.index("--captions")+1], "peggy")
             stage = Path(cmd[cmd.index("--output")+1]) / "run"
             stage.mkdir()
-            (stage / "A & B.mp4").write_bytes(b"mock media")
+            (stage / "90-100").mkdir()
+            (stage / "90-100/91 - A & B.mp4").write_bytes(b"mock media")
             item = dict(channel="K56", video_title="A < B", headline="=example", source_id="test",
-                        studio=good_plan(), status="exported", output="A & B.mp4")
+                        studio=good_plan(), status="exported", output="90-100/91 - A & B.mp4")
             (stage / "segments.json").write_text(json.dumps([item]), encoding="utf8")
             return Mock(returncode=0)
         with patch.object(sys, "argv", ["batch.py", str(self.path), "--output", str(out)]):
@@ -127,11 +142,11 @@ class Batch(unittest.TestCase):
                 self.assertEqual(batch.main(), 0)
                 self.assertEqual(batch.main(), 0)
                 self.assertEqual(call.call_count, 1)
-        self.assertEqual(len(list((out / "K56").glob("*.mp4"))), 1)
+        self.assertEqual(len(list((out / "K56").rglob("*.mp4"))), 1)
         self.assertIn("A &lt; B", (out / "progress.html").read_text("utf8"))
         book = load_workbook(out / "progress.xlsx")
         self.assertEqual(book["Clip"]["C2"].data_type, "s")
-        self.assertEqual(book["Clip"]["H2"].hyperlink.target, "K56/A & B.mp4")
+        self.assertEqual(book["Clip"]["H2"].hyperlink.target, "K56/90-100/91 - A & B.mp4")
         book.close()
 
     def test_no_overwrite(self):

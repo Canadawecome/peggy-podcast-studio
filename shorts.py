@@ -29,6 +29,7 @@ import insights
 import speakers
 import quality
 import review
+import ranking
 from catalog import Catalog,CHANNELS,RETIRED,blocked,project_channel
 from download import episode_info, fetch, save_subtitles
 import cv2
@@ -478,10 +479,13 @@ def render_studio(video, audio, words, pick, target, args):
         quality.verify(folder/'ready.mp4',folder/'mix.wav',plan)
         plan['portrait']=finish.report()
         if not peggy:plan['portrait']['style']='ASS'
-        info=json.loads(sp.check_output(['ffprobe','-v','error','-show_entries',
-             'stream=codec_type,duration,width,height,nb_frames','-of','json',str(folder/'ready.mp4')]))['streams']
+        metadata=json.loads(sp.check_output(['ffprobe','-v','error','-show_entries',
+             'format=duration:stream=codec_type,duration,width,height,nb_frames','-of','json',str(folder/'ready.mp4')]))
+        info=metadata['streams']
         v=next(x for x in info if x['codec_type']=='video')
         a=next(x for x in info if x['codec_type']=='audio')
+        if not args.short and not all(61 <= t <= 89 for t in (count/30, float(v['duration']), float(metadata['format']['duration']))):
+            raise ValueError('MP4 ngoài khoảng 61–89 giây.')
         if (v['width'],v['height'])!=(1080,1920) or int(v['nb_frames'])!=count or abs(float(a['duration'])-count/30)>.04 or abs(float(v['duration'])-count/30)>.04:
             raise ValueError('Sai thời lượng, hình hoặc tiếng của '+pick['clip'])
         if target.exists():raise FileExistsError(target)
@@ -494,8 +498,37 @@ def render_studio(video, audio, words, pick, target, args):
         (folder/'ready.mp4').rename(target)
 
 
+Timed=collections.namedtuple('Timed','words')
+
+
+def finish_timing(pick,edited,audio,recognition,args,enabled):
+    mode=getattr(args,'bleep',None) or 'beep'
+    plan=pick['studio']
+    duration=studio.length(plan['spans'])/30
+    asr=speech_filter.remap(recognition,plan['spans'])
+    edited,ranges=speech_filter.plan(edited,duration,mode,asr)
+    if mode!='off':
+        ranges=speech_filter.reviewed(pick,edited,ranges,duration)
+        for field in ('opening','closing'):
+            plan[field]=speech_filter.clean_text(plan[field])
+        plan['keywords']=[s for s in plan['keywords'] if speech_filter.clean_text(s)==s]
+    plan['speech_filter']=dict(mode=mode,ranges=ranges)
+    duration=pacing.schedule(pick,edited,audio,enabled,args.short,getattr(args,'text_shade',0))
+    data={'segments':[{'words':edited}]}
+    blocks=subtitles._collect_word_blocks(data,0,duration,17,1.4)
+    studio.audit_cues(pick,edited,blocks)
+    editor.review(pick,edited,blocks)
+    if mode!='off':
+        if not asr or plan['aligned']<.8 or any(r['review'] for r in ranges):
+            plan['review'].append('Nghe đối chiếu tiếng và phụ đề')
+        print(f"   {len(ranges)} mốc lọc · "+('Có nhận dạng tiếng' if asr else 'Chỉ có phụ đề, cần nghe lại'),flush=True)
+    if plan['score'] is not None and plan.get('peggy_version')==2:
+        plan['score']=ranking.grade(studio.join(edited),plan,plan['score'])
+    return edited
+
+
 def studio_batch(jobs,args,enabled,batch):
-    if args.sample and (len(jobs)!=1 or args.preview):raise ValueError('Chế độ mẫu xuất đúng một MP4.')
+    if args.sample and (sum(j[2].get('status','selected')=='selected' for j in jobs)>1 or args.preview):raise ValueError('Chế độ mẫu xuất đúng một MP4.')
     picks=[j[2] for j in jobs]
     mode=getattr(args,'bleep',None) or 'beep'
     print('Lọc lời thoại tiếng Anh · '+dict(beep='bíp',mute='tắt âm từ bị lọc',off='đã tắt')[mode],flush=True)
@@ -503,40 +536,46 @@ def studio_batch(jobs,args,enabled,batch):
     for pick in picks:
         pick['peggy_version']=getattr(args,'peggy_version',2)
         pick['fixed_headline_time']=getattr(args,'headline_seconds',None) is not None
-        if mode!='off':
+        if mode!='off' and 'rank' not in pick:
             for field in ('video_title','headline','alternative'):
                 if pick.get(field):pick[field]=speech_filter.clean_text(pick[field],'…' if field=='video_title' else '***')
         channel=batch/pick['clip'][:3] if re.fullmatch(r'K\d\d-[1-6]',pick['clip']) else batch
-        channel.mkdir(exist_ok=True)
-        leaf=hd.file_stem(pick['video_title'],used,min(100,242-len(str(channel))))+'.mp4'
+        name=pick['video_title']
+        if pick.get('rank'):
+            score=pick['studio']['score']['total']
+            channel=batch/ranking.band(score).replace('–','-')
+            name=f"{score} - {name}"
+        if pick.get('status','selected')=='selected':
+            channel.mkdir(exist_ok=True)
+        leaf=hd.file_stem(name,used,min(100,242-len(str(channel))))+'.mp4'
         pick['filename']=(channel/leaf).relative_to(batch).as_posix()
     save_picks(batch,picks)
+    review.write(batch,picks)
+    studio.reports(batch,[p for p in picks if 'studio' in p and 'review' in p['studio']])
+    if not picks:
+        print('Không có đoạn đủ điều kiện. Không xuất MP4.',flush=True)
+        return batch
     def process(i,video,words,pick,cached):
         print(f"{i}/{len(picks)}  {pick['clip']}   {pick['video_title']}",flush=True)
-        pick['opening_bonus']=args.feedback.bonus(pick['channel'],'opening','move')
-        recognition=[]
-        audio,edited=studio.prepare(video,words,pick,enabled,args.short,cached,args.hook or '',
-                                    not args.srt_only,recognition,getattr(args,'hook_style','auto'))
+        if isinstance(cached, Timed):
+            if pick['status'] != 'selected':
+                return
+            edited=cached.words
+            audio=None
+        else:
+            pick['opening_bonus']=args.feedback.bonus(pick['channel'],'opening','move')
+            recognition=[]
+            audio,raw=studio.prepare(video,words,pick,enabled,args.short,cached,args.hook or '',
+                                     not args.srt_only,recognition,getattr(args,'hook_style','auto'))
+            edited=finish_timing(pick,raw,audio,recognition,args,enabled)
         plan=pick['studio']
-        duration=studio.length(plan['spans'])/30
-        asr=speech_filter.remap(recognition,plan['spans'])
-        edited,ranges=speech_filter.plan(edited,duration,mode,asr)
-        if mode!='off':
-            ranges=speech_filter.reviewed(pick,edited,ranges,duration)
-            for field in ('opening','closing'):
-                plan[field]=speech_filter.clean_text(plan[field])
-            plan['keywords']=[s for s in plan['keywords'] if speech_filter.clean_text(s)==s]
-        plan['speech_filter']=dict(mode=mode,ranges=ranges)
-        duration=pacing.schedule(pick,edited,audio,enabled,args.short,getattr(args,'text_shade',0))
+        if (plan.get('peggy_version')==2 and plan.get('score') and not pick.get('original_clip')
+                and plan['score']['total'] < getattr(args,'min_score',ranking.DEFAULT_MIN)):
+            pick['status']='below_score'
+            return
+        duration=plan['frames']/30
         path=batch/pick['filename']
         data={'segments':[{'words':edited}]}
-        blocks=subtitles._collect_word_blocks(data,0,duration,17,1.4)
-        studio.audit_cues(pick,edited,blocks)
-        editor.review(pick,edited,blocks)
-        if mode!='off':
-            if not asr or plan['aligned']<.8 or any(r['review'] for r in ranges):
-                plan['review'].append('Nghe đối chiếu tiếng và phụ đề')
-            print(f"   {len(ranges)} mốc lọc · "+('Có nhận dạng tiếng' if asr else 'Chỉ có phụ đề, cần nghe lại'),flush=True)
         speech_filter.report(batch/'Moc loc am.csv',picks)
         pacing.report(batch,picks)
         subtitles.generate_srt(data,0,duration,str(path.with_suffix('.srt')),17,1.4)
@@ -552,6 +591,8 @@ def studio_batch(jobs,args,enabled,batch):
             pick['status']='hold'
             print('   Giữ lại để duyệt do có nhiều mốc bíp. Xem báo cáo trước khi dùng --include-review.',flush=True)
         else:
+            if audio is None:
+                audio=studio.Audio(video,pick['start'],pick['end'])
             render_studio(video,audio,edited,pick,path,args)
             pick['output']=path.relative_to(batch).as_posix()
             pick['status']='sample' if args.sample else 'exported'
@@ -561,6 +602,8 @@ def studio_batch(jobs,args,enabled,batch):
     failed=[]
     for i,job in enumerate(jobs,1):
         pick=job[2]
+        if pick.get('status') in ('below_score','over_limit','hold'):
+            continue
         try:
             process(i,*job)
         except (ValueError,RuntimeError,OSError,sp.SubprocessError,cv2.error) as exc:
@@ -576,7 +619,13 @@ def studio_batch(jobs,args,enabled,batch):
     insights.write_template(batch/'TikTok.csv',[insights.example(p) for p in picks if 'studio' in p])
     args.feedback.report(batch/'Thong ke kenh.csv')
     if failed:raise ValueError('Chưa hoàn tất '+', '.join(failed)+'. Xem '+str(batch/'Kiem tra.html'))
-    print('Kết quả:',dict(collections.Counter(p.get('status') for p in picks)),flush=True)
+    exported=[p for p in picks if p.get('status') in ('exported','sample') and p.get('rank')]
+    if exported:
+        totals=collections.Counter(p['studio']['score']['band'] for p in exported)
+        labels=[k for k in ranking.BANDS if totals[k] or k in ranking.BANDS[:3]]
+        print(f"Đã xuất {len(exported)} MP4 · "+' · '.join(f"{k} điểm = {totals[k]} clip" for k in labels),flush=True)
+    else:
+        print('Kết quả:',dict(collections.Counter(p.get('status') for p in picks)),flush=True)
     return batch
 
 
@@ -918,12 +967,12 @@ def existing_menu(args):
 
 
 def choose_with_cold_open(video,words,candidates,args,enabled,channel):
-    """Test unused, non-overlapping ranked intervals until the quota is met.
-    Cache speech timing locally for the final render of accepted excerpts.
-    """
+    """Evaluate all non-overlapping cuts on their edited timeline before any encoding."""
     from peggy_v2 import NoColdOpen
     accepted=[]
     used=set()
+    scoring='score' in enabled
+    failures=[]
     for candidate in candidates:
         pick=dict(candidate)
         if getattr(args,'check_speakers',False):
@@ -938,30 +987,52 @@ def choose_with_cold_open(video,words,candidates,args,enabled,channel):
                     source_id=hd.signature(video)+'-'+str(pick['start'])+'-'+str(pick['end']))
         trial=set(used)
         set_title(pick,args,{},trial)
+        pick['fixed_headline_time']=getattr(args,'headline_seconds',None) is not None
+        mode=getattr(args,'bleep',None) or 'beep'
+        if mode!='off' and scoring:
+            for field in ('video_title','headline','alternative'):
+                if pick.get(field):pick[field]=speech_filter.clean_text(pick[field],'…' if field=='video_title' else '***')
         pick['opening_bonus']=args.feedback.bonus(channel,'opening','move')
         hits=[]
         try:
-            studio.prepare(video,words,pick,enabled,args.short,None,'',
-                           not args.srt_only,hits,args.hook_style)
+            prepared=studio.prepare(video,words,pick,enabled,args.short,None,'',
+                                    not args.srt_only,hits,args.hook_style)
+            if scoring:
+                audio,raw=prepared
+                edited=finish_timing(pick,raw,audio,hits,args,enabled)
+                plan=pick['studio']
+                if not (61 <= plan['frames']/30 <= 89 and 2 <= plan['opening_seconds'] <= 10):
+                    raise ValueError("Thời lượng clip hoặc Cold Open ngoài giới hạn.")
+                cached=Timed(edited)
+            else:
+                pick.pop('studio',None)
+                cached=hits
         except NoColdOpen as exc:
             print(f"Đổi đoạn tại {pick['start']:.1f}s · {exc}",flush=True)
             continue
-        pick.pop('studio',None)
-        accepted.append((video,words,pick,hits))
+        except ValueError as exc:
+            print(f"Bỏ đoạn tại {pick['start']:.1f}s · {exc}",flush=True)
+            failures.append(str(exc))
+            continue
+        accepted.append((video,words,pick,cached))
         used=trial
-        if len(accepted)>=args.count:break
-    if not accepted:
-        raise ValueError('Không còn đoạn phù hợp có Cold Open an toàn. Hãy thử tập khác.')
-    if len(accepted)<args.count:
-        print(f'Đủ điều kiện {len(accepted)}/{args.count} đoạn có Cold Open.',flush=True)
-    return accepted
+    if not accepted and failures:
+        raise ValueError('Không lập được mốc cắt. '+failures[0])
+    if not scoring:
+        return accepted[:args.count]
+    jobs=ranking.order(accepted,args.min_score,args.count,args.include_review)
+    distribution=collections.Counter(job[2]['studio']['score']['band'] for job in jobs)
+    print(' · '.join(f"{label} điểm = {distribution[label]}" for label in ranking.BANDS),flush=True)
+    print(f"Đã chọn {sum(job[2]['status']=='selected' for job in jobs)} đoạn từ {args.min_score} điểm.",flush=True)
+    return jobs
 
 
 def main():
     p=argparse.ArgumentParser(description='Spotify Shorts · 9:16')
     p.add_argument('source',nargs='?')
     p.add_argument('--episode',type=int,default=1)
-    p.add_argument('--count',type=int)
+    p.add_argument('--count',type=int,help='Giới hạn trên tùy chọn sau xếp hạng. Mặc định lấy mọi đoạn đạt điểm.')
+    p.add_argument('--min-score',type=ranking.threshold,default=ranking.DEFAULT_MIN,help='Điểm sàn tự chọn V2 từ 0 đến 100. Mặc định 70.')
     p.add_argument('--topic',default='')
     p.add_argument('--captions',choices=['peggy','peggy-compact','ass'],default='peggy',
                    help='Mặc định Peggy nguyên bản. peggy-compact dùng một dòng tô vàng từng từ.')
@@ -973,7 +1044,7 @@ def main():
     p.add_argument('--output',type=Path,default=ROOT/'Ket qua')
     p.add_argument('--source-cache',type=Path,help='Thư mục lưu nguồn dùng lại cho các lần dựng')
     p.add_argument('--preview',action='store_true',help='Xem trước, không xuất MP4')
-    p.add_argument('--short',action='store_true',help='Giữ chế độ cũ 32–59 giây')
+    p.set_defaults(short=False)
     p.add_argument('--existing',type=Path,help='MP4 dọc hoặc thư mục clip đã xuất')
     p.add_argument('--existing-menu',action='store_true',help='Menu thêm headline vào clip đã có')
     p.add_argument('--only',default='',help='Mã Desktop, ví dụ K32-2,K32-5 hoặc K32 hoặc ALL')
@@ -991,7 +1062,7 @@ def main():
     p.add_argument('--text-shade',type=int,choices=range(4),default=0,help='Nền tối mềm quanh phụ đề và headline, độ mờ 0–3 phần trăm')
     p.add_argument('--cut-fillers',action='store_true',help='Thử bỏ âm đệm, từ lặp đã căn âm và có ranh giới rõ')
     p.add_argument('--rank-by-score',action='store_true',help='Tương thích lệnh cũ. Studio đã bật ưu tiên điểm cho tập mới.')
-    p.add_argument('--channel',type=lambda value:project_channel(value.upper()),help='Mã kênh của tập mới để đối chiếu số liệu')
+    p.add_argument('--channel',type=project_channel,help='Mã kênh của tập mới để đối chiếu số liệu')
     p.add_argument('--check-speakers',action='store_true',help='Lọc cảnh thiếu khuôn mặt hoặc ít chuyển động khi tự chọn đoạn V2')
     p.add_argument('--episode-id',help='Mã tập Spotify cho MP4 đã đổi tên')
     p.add_argument('--analytics',type=Path,default=ROOT/'TikTok.csv',help='Số liệu từ CSV điền theo mẫu')
@@ -1062,8 +1133,8 @@ def main():
     if args.only:
         p.error('--only cần đi cùng --existing hoặc --library.')
     source=args.source or input('Dán link kênh, tập Spotify hoặc đường dẫn MP4: ').strip().strip('"')
-    if args.count is None:
-        args.count=1 if args.headline or args.title or args.hook or args.sample else 6
+    if args.count is None and (args.headline or args.title or args.hook or args.sample):
+        args.count=1
     if interactive:
         args.episode=None
         if not args.classic:
@@ -1075,10 +1146,10 @@ def main():
                     p.error('Hãy chọn Studio để dùng lọc lời thoại, câu mở hoặc nền chữ.')
                 args.classic=True
         if not (args.headline or args.title or args.hook or args.sample):
-            args.count=int(input('Số clip muốn dựng [6]: ') or args.count)
+            if not args.classic:args.min_score=ranking.threshold(input(f'Điểm sàn [{args.min_score}]: ').strip() or args.min_score)
         args.topic=input('Từ khóa ưu tiên (Enter để tự chọn): ').strip()
         if not args.classic and not args.channel:
-            args.channel=input('Mã kênh để xem thống kê, Enter tự nhận: ').strip().upper() or None
+            args.channel=input('Tên kênh nếu cần thống kê, Enter tự nhận: ').strip() or None
             if args.channel:project_channel(args.channel)
         if not (args.headline or args.headlines or args.no_headline):
             mode=input('Headline  [1] Tự động  /  2 Duyệt và sửa từng câu  /  3 Tắt: ').strip() or '1'
@@ -1086,9 +1157,9 @@ def main():
                 p.error('Chọn 1, 2 hoặc 3.')
             args.edit=mode=='2'
             args.no_headline=mode=='3'
-    if not 1<=args.count<=20 or (args.episode is not None and args.episode<1):
-        p.error('Chọn 1–20 clip và số tập từ 1.')
-    if (args.headline or args.title or args.hook) and args.count!=1:
+    if (args.count is not None and args.count<1) or (args.episode is not None and args.episode<1):
+        p.error('Giới hạn clip và số tập phải từ 1.')
+    if (args.sample or args.headline or args.title or args.hook) and args.count!=1:
         p.error('Dùng --headlines cho nhiều clip.')
     out=args.output.resolve()
     video=acquire(source,args.source_cache.resolve() if args.source_cache else out,args.episode)
@@ -1096,7 +1167,7 @@ def main():
         check_source(video)
     words=transcript(video)
     rescore=not args.classic and 'score' in enabled
-    candidates=rank(words,10000 if not args.classic else args.count,args.topic,args.short)
+    candidates=rank(words,None if not args.classic else args.count,args.topic,args.short)
     if not args.classic:
         episode,sub,file_id=history.identify(video,words,args.episode_id)
         candidates,reasons=args.ledger.eligible(candidates,episode,sub,file_id)
@@ -1109,10 +1180,11 @@ def main():
         if not rescore:candidates=candidates[:1]
     auto_cold=(not args.classic and args.peggy_version==2 and not
                (args.hook or args.headline or args.headlines or args.title or args.edit))
+    if auto_cold and not rescore:p.error('Chế độ chọn theo điểm cần bật score.')
     limit=len(candidates) if auto_cold else args.count
     picks=candidates if args.classic else editor.select(candidates,limit,args.feedback,channel,
             args.topic,safe=not args.include_review and args.bleep!='off',rescore=rescore,version=args.peggy_version)
-    if not picks:
+    if not picks and not auto_cold:
         raise ValueError('Không còn đoạn đủ dài phù hợp với lịch và bộ lọc. Hãy bỏ từ khóa hoặc thử tập khác.')
     if auto_cold:
         jobs=choose_with_cold_open(video,words,picks,args,enabled,channel)
@@ -1120,7 +1192,7 @@ def main():
         studio_batch(jobs,args,enabled,batch)
         if interactive:webbrowser.open(batch.as_uri())
         return batch
-    if len(picks)<args.count:print(f'Đủ điều kiện {len(picks)}/{args.count} đoạn.',flush=True)
+    if args.count is not None and len(picks)<args.count:print(f'Đủ điều kiện {len(picks)}/{args.count} đoạn.',flush=True)
     entries=hd.load_csv(args.headlines) if args.headlines else {}
     used=set()
     for i,pick in enumerate(picks,1):

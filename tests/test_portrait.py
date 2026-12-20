@@ -104,11 +104,11 @@ class FramingTests(unittest.TestCase):
 class EntryTests(unittest.TestCase):
     def test_ui_commands(self):
         url='https://open.spotify.com/episode/'+'a'*22+'?si=test'
-        args,_=command(AUTO,url,'.','1','test','Headline','Peggy',True,True)
+        args,_=command(AUTO,url,'.','80','test','Headline','Peggy',True,True)
         self.assertIn(url,args)
         self.assertIn('--sample',args)
         self.assertIn('beep',args)
-        with self.assertRaises(ValueError):command(AUTO,url,'.','6','','','Peggy',True,True)
+        with self.assertRaises(ValueError):command(AUTO,url,'.','101','','','Peggy',True,True)
         args,_=command(LIB,'K27-6','.','','','','Nhanh',True,True)
         self.assertIn('--library',args)
         self.assertIn('--no-grade',args)

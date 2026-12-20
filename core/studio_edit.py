@@ -764,12 +764,12 @@ def reports(batch,picks):
     path=batch/'Diem va nhip cat.csv'
     with path.open('w',encoding='utf-8-sig',newline='') as stream:
         wr=csv.writer(stream)
-        wr.writerow(['Mã','Tên video','Tổng /100','Mở đầu /35','Cảm xúc /25','Thảo luận /20','Câu chuyện /20','Kiểu mở','Câu mở','Giây mở','Câu chốt','Giây sau dựng','Lần rút ngắn','Zoom đã dựng','Từ nhấn','Mốc từ','File','Mã nguồn cũ','Vị trí A–Z','Trạng thái','Lời 3 giây đầu','Headline','Từ trùng','Giây trùng đầu','Cụm ngắn nhất (ms)','Cần xem lại'])
+        wr.writerow(['Mã','Tên video','Tổng /100','Mở đầu','Mạch kể','Sức hút','Câu chốt','Điểm trừ','Nhóm điểm','Cảm xúc (cũ)','Thảo luận (cũ)','Câu chuyện (cũ)','Kiểu mở','Câu mở','Giây mở','Câu chốt','Giây sau dựng','Lần rút ngắn','Zoom đã dựng','Từ nhấn','Mốc từ','File','Mã nguồn cũ','Vị trí A–Z','Trạng thái','Lời 3 giây đầu','Headline','Từ trùng','Giây trùng đầu','Cụm ngắn nhất (ms)','Cần xem lại'])
         for p in picks:
             if 'studio' not in p:continue
             e=p['studio'];r=e['score'] or {}
             notes=list(e.get('review',[]))
             if p.get('layout',{}).get('check_position'):notes.append('Vị trí headline')
-            wr.writerow([p['clip'],p['video_title'],*[r.get(k,'') for k in ['total','hook','emotion','discussion','story']],e['cold_open'],e['opening'],e['opening_seconds'],e['closing'],e['seconds'],len(e['removed']),len(e['zooms']) if 'zooms' in e else '',', '.join(e['keywords']),e['timing'],p.get('output',''),
+            wr.writerow([p['clip'],p['video_title'],*[r.get(k,'') for k in ['total','hook','flow','engagement','ending','penalty','band','emotion','discussion','story']],e['cold_open'],e['opening'],e['opening_seconds'],e['closing'],e['seconds'],len(e['removed']),len(e['zooms']) if 'zooms' in e else '',', '.join(e['keywords']),e['timing'],p.get('output',''),
                          p.get('original_clip',''),p.get('desktop_order',''),('Đã đăng' if p['posted'] else 'Chưa đăng') if 'posted' in p else '',
                          e['first_three_seconds'],p['headline'],e['headline_word'],e['headline_time'],e['min_cue_ms'],' · '.join(notes)])

@@ -1,8 +1,35 @@
-# Peggy Podcast Studio · Peggy Dọc V2
+# Peggy Podcast Studio
 
-Bản 9:16 kết hợp [Peggy Studio](https://github.com/Canadawecome/peggy-studio/tree/456d92bf5ff173879321e1685638545b64a8cc69) với bộ chọn đoạn podcast. Video dọc tự động có kích thước 1080 × 1920, 30 fps, H.264 và AAC. Chương trình giữ nguyên MP4 và SRT nguồn.
+Dán link một tập Spotify có video, bấm **Dựng video** và nhận các MP4 dọc theo nhóm điểm. Peggy tự tìm đoạn, dựng Cold Open, căn phụ đề, xuất từng clip rồi xếp vào thư mục tương ứng. Không cần CSV, mã kênh hay duyệt bảng điểm để bắt đầu.
 
-**[Dựng nhiều kênh](#dựng-nhiều-kênh)** · [Mẫu 40 kênh](examples/channels.csv) · [Lọc trùng và xem chất lượng nguồn](#đối-chiếu-kho-nguồn-và-kiểm-tra-độ-phân-giải)
+**[Tải ZIP](https://github.com/Canadawecome/peggy-podcast-studio/archive/refs/heads/main.zip)** · [Dựng nhiều video tùy chọn](#dựng-nhiều-video-tùy-chọn) · [Chất lượng nguồn](#đối-chiếu-kho-nguồn-và-kiểm-tra-độ-phân-giải)
+
+## Bắt đầu trên Windows
+
+1. Cài Python 3.12 có Tk và FFmpeg kèm FFprobe trong PATH. Giải nén ZIP, mở `Mo Peggy Doc.cmd`. Lần đầu cần Internet để cài các thư viện còn thiếu và tải mô hình nhận diện mặt.
+2. Ở **Tự chọn đoạn**, dán link một tập Spotify công khai có hình và phụ đề, hoặc chọn MP4 có SRT cùng tên. Cũng có thể nhập kênh Spotify để lấy một tập phù hợp. Giữ nguyên thiết lập mặc định và bấm **Dựng video**.
+3. Chọn **Mở kết quả**. Mỗi clip tự động dài **61–89 giây sau dựng**, 1080 × 1920, 30 fps, H.264 và AAC. Bản nguồn và SRT gốc được giữ nguyên. Phần chọn nội dung được tối ưu cho hội thoại tiếng Anh.
+
+Ví dụ thư mục của một tập, tên video và điểm dưới đây dùng để minh họa
+
+```text
+90-100/
+    94 - Why we fear change.mp4
+80-89/
+    85 - The advice I wish I had heard.mp4
+70-79/
+    76 - A different way to set boundaries.mp4
+Kiem tra.html
+Kiem tra.csv
+```
+
+## Chọn theo chất lượng từng tập
+
+- Peggy đánh giá các đoạn khác nhau sau khi chuyển câu mở, lọc từ và căn nhịp. Chương trình dựng từ điểm cao xuống thấp. **Không đặt số clip cố định**. Một tập có thể ra 15, 20, nhiều hơn hoặc không có clip nào nếu thiếu đoạn đạt điều kiện. Mặc định bỏ qua đoạn dưới **70/100** và các đoạn cần giữ lại để kiểm tra.
+- Điểm gồm câu mở **30**, mạch kể **25**, sức hút **25** và câu chốt **20**. Chương trình trừ điểm khi lặp ý, đổi chủ đề, quá nhiều lời phải lọc hoặc phụ đề quá nhanh. Điểm là đánh giá biên tập dựa trên các quy tắc trong [ranking.py](ranking.py). Không đo xu hướng trực tiếp hay xác suất viral.
+- Thay đổi **Điểm sàn** nếu cần. Mốc 90 thuộc nhóm 90–100, 80 thuộc 80–89 và 70 thuộc 70–79. Hạ sàn xuống dưới 70 sẽ mở thêm nhóm 0–69. Thư mục chỉ được tạo cho nhóm có đoạn được chọn. Tên MP4 chứa điểm của chính clip đó. Điểm không in lên hình.
+- Báo cáo `Kiem tra.html` tự ghi trong lúc chạy, có chi tiết điểm, mốc lọc âm và cảnh báo. Các đoạn dưới ngưỡng chỉ có thông tin đánh giá. Có thể chọn **Chỉ dựng thử 1 clip** để lấy một bản mẫu mà không ghi vào lịch xuất.
+- [Vizard](https://help.vizard.ai/en/articles/8767566-how-many-clips-can-ai-generate) giải thích cách số clip thay đổi theo nguồn. [OpusClip](https://www.opus.pro/tools/ai-video-editor) mô tả cách xếp hạng từng đoạn. Peggy dùng thang điểm riêng và chạy trên máy.
 
 ### Cách dựng V2
 
@@ -14,27 +41,20 @@ Chế độ **Tự chọn đoạn** dùng V2 theo mặc định. Các quy tắc 
 - Tiêu đề tự động hiện 3–5 giây. **Peggy nguyên bản** là kiểu phụ đề mặc định, với cụm tối đa 6 từ, màu và chuyển động theo lời thoại, có thể ghép hai dòng. Nếu máy có phông riêng, đặt tại `fonts/Bestoom Bold.otf`. Khi thiếu phông này, Peggy dùng Montserrat ExtraBold. Bộ dựng kiểm tra chuyển động để tránh nhầm ảnh chân dung trong nền với khách mời.
 - Dùng `--peggy-version 1` để thử lại kiểu dựng cũ. `--headline-seconds` vẫn ưu tiên thời gian nhập tay. Chế độ **Cắt theo mốc** dùng mốc do bạn chọn.
 
-### Windows
-
-1. Cài Python 3.12 có Tk, FFmpeg và FFprobe trong PATH.
-2. Tải [bản ZIP của nhánh main](https://github.com/Canadawecome/peggy-podcast-studio/archive/refs/heads/main.zip), giải nén rồi chạy `Mo Peggy Doc.cmd`. Lần đầu có thể cần Internet để cài thư viện và tải mô hình nhận diện mặt.
-3. Chọn **Tự chọn đoạn**, dán link tập hoặc kênh Spotify có hình và phụ đề. Bạn cũng có thể chọn MP4 có SRT cùng tên.
-4. Giữ **Dựng thử 1 clip** để xem một bản mẫu. Bỏ chọn để ghi lịch xuất và dựng nhiều đoạn. Nếu muốn lấy một mốc cụ thể trên MP4, dùng **Cắt theo mốc**.
-
 ### Dựng từ dòng lệnh
 
 ```powershell
 git clone https://github.com/Canadawecome/peggy-podcast-studio.git
 cd peggy-podcast-studio
 python -m pip install -r requirements.txt -r requirements-studio.txt
-python shorts.py "LINK_TAP_SPOTIFY" --sample --count 1
-python shorts.py episode.mp4 --count 6 --output renders
+python shorts.py "LINK_TAP_SPOTIFY"
+python shorts.py episode.mp4 --min-score 80 --output renders
 python studio.py episode.mp4 --portrait --start 90 --duration 65 -o portrait.mp4
 ```
 
 | Chế độ | Hành vi |
 | --- | --- |
-| `shorts.py` | Chọn đoạn 61–89 giây, tránh đoạn trùng theo thời gian và lời, chuyển câu mở lên đầu, điều chỉnh nhịp, kiểm tra câu kết, thêm headline và chữ Peggy. Ưu tiên hội thoại tiếng Anh. Có thể trả về ít đoạn hơn yêu cầu. |
+| `shorts.py` | Chọn đoạn 61–89 giây, tránh đoạn trùng theo thời gian và lời, chuyển câu mở lên đầu, điều chỉnh nhịp, kiểm tra câu kết, thêm headline và chữ Peggy. Ưu tiên hội thoại tiếng Anh. Mặc định xuất mọi đoạn đạt từ 70 điểm. |
 | `--topic "friendship"` | Lọc theo từ khóa trong phụ đề. |
 | `--sample` | Xuất một MP4 thử và bỏ qua ghi lịch. `--preview` chỉ xuất kế hoạch. |
 | `--bleep beep` | Bíp và che một số từ tục tiếng Anh trong chế độ tự chọn. Dùng `mute` để tắt tiếng ở các mốc đó. Cần nghe lại trước khi đăng. |
@@ -48,29 +68,24 @@ Chế độ tự chọn cần phụ đề gốc. Nếu đã có Whisper trên m�
 
 Chế độ tự chọn bám khuôn mặt theo cảnh, xếp trên dưới khi có hai người, giữ toàn cảnh trên nền mờ khi thiếu điểm bám. Hãy kiểm tra lại cảnh quay nghiêng và lúc nhiều người cùng nói. Thang điểm chỉ hỗ trợ chọn đoạn.
 
-Mở `Kiem tra.html` trong thư mục kết quả để xem báo cáo. Các mốc trong `*.peggy.json` của video tự chọn tính từ **đầu clip đã dựng**. Dùng tệp kế hoạch của chế độ theo mốc nếu cần dựng lại theo thời gian nguồn. Bản GitHub không chứa tài liệu riêng của từng nhóm, kho clip hoặc lịch đăng. Dữ liệu theo dõi trùng lưu cục bộ.
+Dùng `--count` khi chủ động muốn giới hạn số clip tối đa cho một lần chạy dòng lệnh. Mặc định không có giới hạn số lượng. Các mốc trong `*.peggy.json` của video tự chọn tính từ **đầu clip đã dựng**. Dùng tệp kế hoạch của chế độ theo mốc nếu cần dựng lại theo thời gian nguồn. Bản GitHub không chứa tài liệu riêng của từng nhóm, kho clip hoặc lịch đăng. Dữ liệu theo dõi trùng lưu cục bộ.
 
-Một số hàm chọn đoạn và tạo phụ đề được điều chỉnh từ OpenShorts theo giấy phép MIT trong [core/LICENSE](core/LICENSE). Phông Montserrat đi kèm theo [SIL OFL](core/fonts/Montserrat-OFL.txt).
+Bộ dựng kết hợp [Peggy Studio](https://github.com/Canadawecome/peggy-studio/tree/456d92bf5ff173879321e1685638545b64a8cc69) với công cụ chọn đoạn podcast. Một số hàm chọn đoạn và tạo phụ đề được điều chỉnh từ OpenShorts theo giấy phép MIT trong [core/LICENSE](core/LICENSE). Phông Montserrat đi kèm theo [SIL OFL](core/fonts/Montserrat-OFL.txt).
 
-## Dựng nhiều kênh
+## Dựng nhiều video tùy chọn
 
-1. Sao chép [examples/channels.csv](examples/channels.csv) ra ngoài thư mục mã nguồn. Mẫu có **40 kênh K17–K56**, mỗi kênh đặt mục tiêu **9 clip**. Điền một link **tập** Spotify ở cột `source` hoặc đường dẫn tới MP4 có SRT cùng tên. Đường dẫn tương đối tính từ thư mục chứa CSV. Dòng thiếu nguồn được bỏ qua.
-2. Đổi `count` nếu cần, từ 1 đến 20. Cột `topic` là từ khóa tùy chọn. Giữ tên cột và lưu dưới dạng CSV UTF-8. Mỗi tập và mỗi mã kênh chỉ được xuất hiện một lần trong hàng đợi.
-3. Trong `Mo Peggy Doc.cmd`, chọn **Nhiều kênh** rồi **Chọn CSV**. Giữ **Chỉ kiểm tra danh sách** ở lượt đầu. Kiểm tra số kênh và tổng chỉ tiêu rồi bỏ dấu chọn để dựng. Khởi đầu với một kênh chạy cùng lúc. Tối đa bốn kênh nếu máy đủ tài nguyên.
-4. Mở thư mục `Batch - <tên CSV>` trong nơi lưu. Các MP4 nằm ở từng thư mục kênh. `progress.html` và `progress.xlsx` có liên kết tới từng clip, thời lượng, độ dài Cold Open, điểm và các lưu ý cần xem lại.
-
-Dòng lệnh tương đương sau khi cài thư viện, với một bản sao đã điền nguồn có tên `kenh.csv`
+1. Chọn **Nhiều kênh** khi cần xử lý danh sách. Sao chép [mẫu CSV](examples/channels.csv), thêm hoặc xóa dòng tùy ý. Mỗi dòng có một link tập Spotify hoặc đường dẫn MP4 trong cột `source`. Đường dẫn tương đối tính từ thư mục chứa CSV. Bỏ qua dòng trống.
+2. Chỉ `source` là bắt buộc. Cột `channel` là tên thư mục tự đặt, bỏ trống để dùng `Video-01`, `Video-02`… Mỗi tên và tập chỉ xuất hiện một lần. Cột `topic` lọc theo từ khóa. `min_score` điều chỉnh điểm sàn từng dòng. Để trống để dùng mặc định 70. CSV cũ có cột `count` vẫn đọc được và chương trình bỏ qua cột đó.
+3. Bấm **Dựng video**. Tăng số tác vụ song song từ 1 lên tối đa 4 nếu máy đủ tài nguyên. Trong `Peggy Score - <tên CSV>`, mỗi nguồn có thư mục riêng với các nhóm điểm bên trong. `progress.html` và `progress.xlsx` thống kê từng nhóm, điểm và đường dẫn MP4.
 
 ```powershell
-python batch.py kenh.csv --check
-python batch.py kenh.csv --output batch-output --preview
 python batch.py kenh.csv --output batch-output --workers 1
 ```
 
 - `--check` kiểm tra hàng đợi, chưa kiểm tra nội dung hình tiếng. `--preview` có thể tải nguồn và tạo kế hoạch kèm SRT trong `.peggy-batch/preview`, chưa xuất MP4 dọc. Bản dựng dùng lại nguồn đã lưu. Hãy dành đủ dung lượng cho video gốc và clip.
 - Khi dựng hàng loạt, Peggy lấy 11 khung hình mẫu mỗi ứng viên. Mặc định cần ít nhất 10 khung đọc được, 6 khung có mặt người và 5 lần có chuyển động. Cách lọc này có thể bỏ sót cảnh ít chuyển động hoặc nhận nhầm hình có người. Dùng `--allow-stills` để bỏ bước sàng lọc. Khi chạy `shorts.py` riêng, bật bằng `--check-speakers`.
-- Mỗi clip xuất qua bộ kiểm tra hình, âm thanh và đồng bộ. Trước khi giao vào thư mục kênh, công cụ kiểm tra độ dài 61–89 giây, phụ đề Peggy nguyên bản và Cold Open 2–10 giây đã được chuyển khỏi vị trí cũ. Số lượng thực tế có thể thấp hơn mục tiêu nếu thiếu ứng viên đạt yêu cầu.
-- Để tiếp tục, giữ nguyên tệp CSV và thư mục lưu, đóng Excel rồi chạy lại. Công cụ đọc `segments.json`, bỏ qua các kênh đủ số lượng và chỉ yêu cầu số clip còn thiếu. Xem `.peggy-batch/renders/<mã kênh>/render.log` và các báo cáo kiểm tra trong từng lượt. Dùng thư mục trống khi đổi sang lô mới.
+- Mỗi clip xuất qua bộ kiểm tra hình, âm thanh và đồng bộ. Trước khi giao vào thư mục kênh, công cụ kiểm tra độ dài 61–89 giây, phụ đề Peggy nguyên bản và Cold Open 2–10 giây đã được chuyển khỏi vị trí cũ. Tập không có đoạn đạt vẫn được ghi nhận là hoàn tất.
+- Để tiếp tục, giữ nguyên tệp CSV và thư mục lưu, đóng Excel rồi chạy lại. Công cụ đọc `segments.json`, bỏ qua các nguồn đã hoàn tất và giữ lại các đoạn đã xuất. Xem `.peggy-batch/renders/<mã kênh>/render.log` và các báo cáo kiểm tra trong từng lượt. Dùng thư mục trống khi đổi lô, đổi ngưỡng hoặc cập nhật từ bản cũ.
 - Giữ thư mục `.peggy-batch` để tiếp tục công việc. Hệ thống dùng liên kết cứng cho MP4 nếu ổ đĩa hỗ trợ. Hãy sao chép sang nơi khác trước khi chỉnh sửa nội dung tệp. Lịch chống trùng theo mốc và lời thoại được lưu trong `studio-history.sqlite` trên máy.
 
 ## Đối chiếu kho nguồn và kiểm tra độ phân giải

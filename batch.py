@@ -17,6 +17,7 @@ from urllib.parse import quote
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 
+import ranking
 from core.catalog import project_channel
 from download import episode_info
 from source_registry import LINK, load
@@ -28,29 +29,31 @@ ROOT = Path(__file__).resolve().parent
 class Job:
     channel: str
     source: str
-    count: int
+    min_score: int
     topic: str
 
 
-def read_jobs(path, registry=None):
+def read_jobs(path, registry=None, minimum=ranking.DEFAULT_MIN):
     jobs, channels, seen = [], set(), set()
     used = load(registry)
     with path.open(encoding="utf-8-sig", newline="") as stream:
         header = stream.readline()
         stream.seek(0)
         rows = csv.DictReader(stream, delimiter=";" if header.count(";") > header.count(",") else ",")
-        if not {"channel", "source"} <= set(rows.fieldnames or []):
-            raise ValueError("Cần cột channel,source. Xem examples/channels.csv.")
+        if "source" not in (rows.fieldnames or []):
+            raise ValueError("Cần cột source. Xem examples/channels.csv.")
+        if "count" in rows.fieldnames:
+            print("CSV cũ · bỏ qua cột count. Chọn theo min_score.", flush=True)
         for i, row in enumerate(rows, 2):
             if None in row or row.get("source") is None:
                 raise ValueError(f"Dòng {i} sai số cột.")
             source = row["source"].strip()
             if not source:
                 continue
-            channel = project_channel(row["channel"].strip().upper())
-            count = int((row.get("count") or "").strip() or 9)
-            if not 1 <= count <= 20 or channel in channels:
-                raise ValueError(f"Dòng {i} trùng mã kênh hoặc số clip ngoài khoảng 1–20.")
+            channel = project_channel((row.get("channel") or "").strip() or f"Video-{len(jobs)+1:02}")
+            floor = ranking.threshold((row.get("min_score") or "").strip() or minimum)
+            if channel.casefold() in channels:
+                raise ValueError(f"Dòng {i} trùng mã kênh.")
             if "://" in source or source.startswith("spotify:"):
                 match = LINK.match(source)
                 if (not match or match[1] != "episode" or
@@ -75,8 +78,8 @@ def read_jobs(path, registry=None):
             if key in seen:
                 raise ValueError(f"Dòng {i} trùng tập với kênh khác.")
             seen.add(key)
-            channels.add(channel)
-            jobs.append(Job(channel, source, count, (row.get("topic") or "").strip()))
+            channels.add(channel.casefold())
+            jobs.append(Job(channel, source, floor, (row.get("topic") or "").strip()))
     if not jobs:
         raise ValueError("Hãy điền ít nhất một nguồn vào cột source.")
     return jobs
@@ -110,34 +113,49 @@ def expose(source, target):
             shutil.copyfileobj(src, dst)
 
 
-def collect(job, stage, root):
+STATUS = {"exported": "Đã xuất", "preview": "Đạt điểm", "below_score": "Dưới ngưỡng",
+          "hold": "Cần duyệt", "error": "Lỗi khi dựng", "selected": "Đang chờ"}
+
+
+def collect(job, stage, root, preview=False):
+    manifests = sorted(stage.glob("*/segments.json"), key=lambda p: p.parent.name[-22:])
     results, names, ids = [], set(), set()
-    for manifest in sorted(stage.glob("*/segments.json"), key=lambda p: p.parent.name[-22:]):
+    for manifest in manifests:
         for pick in json.loads(manifest.read_text("utf8")):
-            if pick.get("status") != "exported":
+            status = pick.get("status")
+            if status != "exported" and manifest != manifests[-1]:
                 continue
             if pick["channel"] != job.channel or pick["source_id"] in ids:
                 raise ValueError("Sai mã kênh hoặc có đoạn đã xuất hai lần.")
             ids.add(pick["source_id"])
             plan = pick["studio"]
+            score = plan["score"]
+            points = ranking.threshold(score["total"])
+            label = ranking.band(points)
+            row = [job.channel, pick["video_title"], pick["headline"], plan["seconds"],
+                   plan["opening_seconds"], points, " · ".join(plan.get("review", [])),
+                   "", label, STATUS.get(status, ""), ranking.breakdown(score)]
+            results.append(row)
+            if status != "exported":
+                continue
+            if preview or points < job.min_score or plan.get("hold"):
+                raise ValueError("Clip chưa đạt điều kiện giao.")
             validate_plan(plan)
             src = (manifest.parent / pick["output"]).resolve()
-            if (src.parent != manifest.parent.resolve() or src.suffix.lower() != ".mp4"
+            if (src.parent != (manifest.parent / label.replace("–", "-")).resolve() or src.suffix.lower() != ".mp4"
                     or not src.is_file() or not src.stat().st_size):
                 raise ValueError("Thiếu MP4 gốc trong thư mục làm việc.")
-            name = src.name
+            name = src.name if src.name.startswith(f"{points} - ") else f"{points} - {src.name}"
             index = 1
             while name.casefold() in names:
                 index += 1
                 name = f"{src.stem} ({index}).mp4"
             names.add(name.casefold())
-            target = root / job.channel / name
-            target.parent.mkdir(exist_ok=True)
+            target = root / job.channel / label.replace("–", "-") / name
+            target.parent.mkdir(parents=True, exist_ok=True)
             expose(src, target)
-            results.append((job.channel, pick["video_title"], pick["headline"], plan["seconds"],
-                            plan["opening_seconds"], (plan.get("score") or {}).get("total", ""),
-                            "; ".join(plan.get("review", [])), target.relative_to(root).as_posix()))
-    return results
+            row[7] = target.relative_to(root).as_posix()
+    return sorted(results, key=lambda row: -row[5])
 
 
 def run_channel(job, root, args):
@@ -145,19 +163,21 @@ def run_channel(job, root, args):
     stage.mkdir(parents=True, exist_ok=True)
     config = stage / "plan.json"
     if config.exists():
-        if json.loads(config.read_text("utf8")) != asdict(job):
+        if not args.preview and json.loads(config.read_text("utf8")) != asdict(job):
             raise ValueError("Dữ liệu kênh đã đổi. Hãy chọn thư mục xuất mới.")
     else:
         if not args.preview and (root / job.channel).exists():
             raise ValueError("Thư mục kênh đã có sẵn. Hãy chọn thư mục xuất mới.")
         with config.open("x", encoding="utf8") as f:
             json.dump(asdict(job), f, ensure_ascii=False)
-    results = collect(job, stage, root) if not args.preview else []
-    remaining = job.count - len(results)
-    if remaining <= 0:
-        return results, "Đã đủ"
+    finished = stage / "finished.json"
+    if finished.exists() and not args.preview:
+        results = collect(job, stage, root)
+        if sorted(row[7] for row in results if row[7]) != json.loads(finished.read_text("utf8")):
+            raise ValueError("Kết quả đã thay đổi. Kiểm tra lại danh sách MP4.")
+        return results, "Hoàn tất"
     cmd = [sys.executable, "-u", str(ROOT / "shorts.py"), job.source, "--output", str(stage),
-           "--channel", job.channel, "--count", str(remaining), "--peggy-version", "2",
+           "--channel", job.channel, "--min-score", str(job.min_score), "--peggy-version", "2",
            "--captions", "peggy", "--bleep", args.bleep]
     if job.source.startswith("https://"):
         cmd += ["--source-cache", str(root / ".peggy-batch" / "sources")]
@@ -175,42 +195,69 @@ def run_channel(job, root, args):
         cmd += ["--font", str(args.font.resolve())]
     if args.srt_only:
         cmd += ["--srt-only"]
-    print(f"{job.channel} · {remaining} clip · {stage / 'render.log'}", flush=True)
+    print(f"{job.channel} · từ {job.min_score} điểm · {stage / 'render.log'}", flush=True)
     with (stage / "render.log").open("ab") as log:
         child = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                env={**os.environ, "PYTHONUTF8": "1", "OPENCV_LOG_LEVEL": "ERROR"})
+    if child.returncode != 0 and args.preview:
+        return [], "Lỗi, xem render.log"
+    results = collect(job, stage, root, args.preview)
+    if child.returncode != 0:
+        return results, "Lỗi, xem render.log và Kiem tra.html"
     if args.preview:
-        return [], "Đã lập kế hoạch" if child.returncode == 0 else "Lỗi, xem render.log"
-    results = collect(job, stage, root)
-    done = child.returncode == 0 and len(results) == job.count
-    return results, "Đã đủ" if done else "Thiếu clip, xem render.log và Kiem tra.html"
+        return results, "Đã lập kế hoạch"
+    if not any(stage.glob("*/segments.json")) or any(
+            row[9] not in ("Đã xuất", "Dưới ngưỡng", "Cần duyệt") for row in results):
+        raise ValueError("Chưa xử lý xong mọi đoạn.")
+    tmp = finished.with_suffix(".tmp")
+    tmp.write_text(json.dumps(sorted(row[7] for row in results if row[7])), encoding="utf8")
+    tmp.replace(finished)
+    return results, "Hoàn tất"
 
 
 def write_report(root, jobs, state):
     book = Workbook()
     summary = book.active
     summary.title = "Tiến độ"
-    summary.append(["Kênh", "Đã xuất", "Mục tiêu", "Trạng thái"])
+    summary.append(["Kênh", "Điểm sàn", "Đã xuất", "90–100", "80–89", "70–79", "0–69", "Chưa chọn", "Trạng thái"])
     sheet = book.create_sheet("Clip")
-    sheet.append(["Kênh", "Tiêu đề", "Headline", "Giây", "Mở đầu (s)", "Điểm", "Cần duyệt", "Video"])
+    sheet.append(["Kênh", "Tiêu đề", "Headline", "Giây", "Mở đầu (s)", "Điểm", "Cần duyệt", "Video", "Nhóm điểm", "Trạng thái", "Chi tiết điểm"])
     page = ['<!doctype html><html lang="vi"><meta charset="utf-8"><title>Peggy V2</title>',
             '<style>body{font:16px system-ui;max-width:950px;margin:3em auto;padding:0 1em}'
             'h2,a{color:#00645d}li{margin:.7em 0}small{color:#865412}</style><h1>Peggy V2</h1>']
+    all_rows = []
     for job in jobs:
         rows, status = state.get(job.channel, ([], "Đang chờ"))
-        summary.append([job.channel, len(rows), job.count, status])
-        page.append(f"<h2>{job.channel} · {len(rows)}/{job.count}</h2><p>{html.escape(status)}</p><ol>")
-        for row in rows:
-            sheet.append(list(row[:-1]) + ["Mở video"])
-            for cell in sheet[sheet.max_row]:
-                if cell.data_type == "f":
-                    cell.data_type = "s"
-            sheet.cell(sheet.max_row, 8).hyperlink = row[-1]
+        all_rows.extend(rows)
+        eligible = [r for r in rows if r[9] in ("Đã xuất", "Đạt điểm")]
+        groups = {key: [r for r in eligible if r[8] == key] for key in ranking.BANDS}
+        excluded = [r for r in rows if r[9] not in ("Đã xuất", "Đạt điểm")]
+        summary.append([job.channel, job.min_score, sum(bool(r[7]) for r in rows),
+                        *(len(group) for group in groups.values()), len(excluded), status])
+        page.append(f"<h2>{job.channel} · {len(eligible)} clip đạt từ {job.min_score} điểm</h2><p>{html.escape(status)}</p>")
+        for label, group in [*groups.items(), ("Chưa chọn", excluded)]:
+            if not group and label not in ranking.BANDS[:3]:
+                continue
+            expand = "" if label == "Chưa chọn" else " open"
+            page.append(f"<details{expand}><summary>{label} · {len(group)} clip</summary><ol>")
+            for row in group:
+                title = html.escape(row[1])
+                if row[7]:
+                    title = f'<a href="{quote(row[7])}">{title}</a>'
+                page.append(f'<li><b>{row[5]}/100</b> · {title} · {row[3]:.2f}s · Cold Open {row[4]:.2f}s'
+                            f'<br>{html.escape(row[9])} · {html.escape(row[10])}'
+                            f'<br><small>{html.escape(row[6])}</small></li>')
+            page.append("</ol></details>")
+    for row in sorted(all_rows, key=lambda r: (-r[5], r[0])):
+        sheet.append([*row[:7], "Mở video" if row[7] else "", *row[8:]])
+        for cell in sheet[sheet.max_row]:
+            if cell.data_type == "f":
+                cell.data_type = "s"
+        if row[7]:
+            sheet.cell(sheet.max_row, 8).hyperlink = row[7]
             sheet.cell(sheet.max_row, 8).style = "Hyperlink"
-            page.append(f'<li><a href="{quote(row[-1])}">{html.escape(row[1])}</a> · {row[3]:.2f}s '
-                        f'· Cold Open {row[4]:.2f}s<br><small>{html.escape(row[6])}</small></li>')
-        page.append("</ol>")
-    for tab, widths in ((summary, [12, 12, 12, 72]), (sheet, [10, 55, 42, 12, 14, 10, 65, 16])):
+    for tab, widths in ((summary, [12, 14, 12, 12, 12, 12, 12, 16, 52]),
+                        (sheet, [10, 55, 42, 12, 14, 10, 65, 16, 14, 18, 95])):
         tab.freeze_panes = "B2"
         tab.auto_filter.ref = tab.dimensions
         for cell, width in zip(tab[1], widths):
@@ -230,6 +277,8 @@ def main():
     parser.add_argument("csv", type=Path)
     parser.add_argument("--output", type=Path, default=Path("batch-output"))
     parser.add_argument("--registry", help="CSV or viewable Google Sheets tab to exclude")
+    parser.add_argument("--min-score", type=ranking.threshold, default=ranking.DEFAULT_MIN,
+                        help="Default minimum when CSV min_score is blank (70)")
     parser.add_argument("--workers", type=int, choices=range(1, 5), default=1)
     parser.add_argument("--bleep", choices=["beep", "mute", "off"], default="beep")
     parser.add_argument("--font", type=Path)
@@ -242,8 +291,8 @@ def main():
     mode.add_argument("--check", action="store_true", help="Validate queue without rendering")
     mode.add_argument("--preview", action="store_true", help="Prepare plans only, may download sources")
     args = parser.parse_args()
-    jobs = read_jobs(args.csv.resolve(), args.registry)
-    print(f"{len(jobs)} kênh · mục tiêu {sum(job.count for job in jobs)} clip", flush=True)
+    jobs = read_jobs(args.csv.resolve(), args.registry, args.min_score)
+    print(f"{len(jobs)} kênh · điểm sàn {sorted({job.min_score for job in jobs})} · không giới hạn số clip", flush=True)
     if args.check:
         return 0
     root = args.output.resolve()
@@ -269,7 +318,7 @@ def main():
                 print("Đóng Excel rồi chạy lại để cập nhật báo cáo.", file=sys.stderr)
     write_report(reports, jobs, state)
     print(reports / "progress.html")
-    return int(any(status not in ("Đã đủ", "Đã lập kế hoạch") for _, status in state.values()))
+    return int(any(status not in ("Hoàn tất", "Đã lập kế hoạch") for _, status in state.values()))
 
 
 if __name__ == "__main__":

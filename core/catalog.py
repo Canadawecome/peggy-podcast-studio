@@ -19,10 +19,15 @@ if not RETIRED.issubset(ALL_CHANNELS):
     raise ValueError('Có mã kênh chưa biết trong channel_policy.json.')
 CHANNELS=[c for c in ALL_CHANNELS if c not in RETIRED]
 
-# New projects can use any two-digit label independently of the legacy library.
+# Only the optional legacy library has fixed IDs. Public projects use safe folder names.
 def project_channel(code):
-    if not re.fullmatch(r'K[0-9]{2}',code) or code in RETIRED:
-        raise ValueError('Mã kênh phải gồm K và hai chữ số, chưa ngừng hoạt động.')
+    code=code.strip()
+    if re.fullmatch(r'k[0-9]{2}',code,re.I):
+        code=code.upper()
+    if (not re.fullmatch(r'[\w][\w .-]{0,47}',code) or code.endswith('.')
+            or re.fullmatch(r'(?:con|aux|prn|nul|com[1-9]|lpt[1-9])',code.split('.')[0].strip(),re.I)
+            or code in RETIRED):
+        raise ValueError('Tên thư mục không hợp lệ. Dùng chữ, số, khoảng trắng, dấu gạch hoặc chấm.')
     return code
 
 

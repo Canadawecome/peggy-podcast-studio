@@ -10,6 +10,7 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import webbrowser
+import ranking
 
 ROOT = Path(__file__).resolve().parent
 BATCH = 'Nhiều kênh'
@@ -38,7 +39,7 @@ def command(mode,source,folder,left,right,title,style,bleep,sample):
         if not queue_file.is_file() or queue_file.suffix.lower()!='.csv':
             raise ValueError('Chọn tệp CSV. Xem mẫu examples/channels.csv.')
         if left not in ('1','2','3','4'):raise ValueError('Chọn 1–4 kênh song song.')
-        cmd=base+['batch.py',str(queue_file),'--output',str(root/('Batch - '+queue_file.stem)),
+        cmd=base+['batch.py',str(queue_file),'--output',str(root/('Peggy Score - '+queue_file.stem)),
                   '--workers',left,'--bleep','beep' if bleep else 'off']
         if right.strip():cmd+=['--registry',right.strip().strip('"')]
         if sample:cmd+=['--check']
@@ -69,10 +70,8 @@ def command(mode,source,folder,left,right,title,style,bleep,sample):
             if video.suffix.lower()!='.mp4' or not video.is_file():
                 raise ValueError('Dán link Spotify đầy đủ hoặc chọn tệp MP4.')
             src=str(video.resolve())
-        if not left.isdigit() or not 1<=int(left)<=20:raise ValueError('Chọn từ 1 đến 20 clip.')
-        if sample and int(left)!=1:raise ValueError('Bỏ chọn “Dựng thử” để xuất nhiều clip.')
-        if title.strip() and int(left)!=1:raise ValueError('Để trống headline khi dựng nhiều clip.')
-        cmd += [src,'--count',str(int(left))]
+        floor=ranking.threshold(left.strip() or ranking.DEFAULT_MIN)
+        cmd += [src,'--min-score',str(floor)]
         if right.strip():cmd+=['--topic',right.strip()]
     if title.strip():cmd+=['--headline',title.strip()]
     if sample:cmd+=['--sample']
@@ -96,13 +95,13 @@ class App:
         self.target=None
         self.mode=tk.StringVar(value=AUTO)
         self.source=tk.StringVar()
-        self.left=tk.StringVar(value='1')
+        self.left=tk.StringVar(value=str(ranking.DEFAULT_MIN))
         self.right=tk.StringVar()
         self.title=tk.StringVar()
         self.output=tk.StringVar(value=str(ROOT/'Ket qua'))
         self.look=tk.StringVar(value='Peggy')
         self.bleep=tk.BooleanVar(value=True)
-        self.sample=tk.BooleanVar(value=True)
+        self.sample=tk.BooleanVar(value=False)
         bar=tk.Frame(win,bg=NAVY,padx=26,pady=18)
         bar.pack(fill='x')
         tk.Label(bar,text='Peggy Dọc V2',font=('Segoe UI',20,'bold'),bg=NAVY,fg='white').pack(side='left')
@@ -139,7 +138,7 @@ class App:
         self.src_label=label(1,0,'Link tập, kênh Spotify hoặc MP4 có SRT',3)
         self.src=entry(2,0,self.source,2)
         self.choose=button('Chọn MP4',self.browse,2,2)
-        self.l1=label(3,0,'Số clip')
+        self.l1=label(3,0,'Điểm sàn (0–100)')
         self.l2=label(3,1,'Từ khóa ưu tiên')
         label(3,2,'Chế độ hình')
         self.one=entry(4,0,self.left)
@@ -157,7 +156,7 @@ class App:
             widget=tk.Checkbutton(checks,text=text,variable=var,bg=BG,fg=INK,activebackground=BG)
             widget.pack(side='left',padx=(0,16))
             return widget
-        self.check1=check('Dựng thử 1 clip, không ghi lịch',self.sample)
+        self.check1=check('Chỉ dựng thử 1 clip',self.sample)
         self.check2=check('Bíp và che từ tục tiếng Anh',self.bleep)
         self.hint=tk.Label(body,text='',fg=SUB,bg=BG,anchor='w',justify='left',wraplength=635)
         self.hint.grid(row=10,column=0,columnspan=3,sticky='ew')
@@ -179,16 +178,16 @@ class App:
         lib=m==LIB
         many=m==BATCH
         self.choose.configure(text='Chọn CSV' if many else 'Chọn MP4')
-        self.check1.configure(text='Chỉ kiểm tra danh sách' if many else 'Dựng thử 1 clip, không ghi lịch')
-        if many or getattr(self,'previous_mode',None)==BATCH:self.sample.set(True)
+        self.check1.configure(text='Chỉ kiểm tra danh sách' if many else 'Chỉ dựng thử 1 clip')
+        if many or getattr(self,'previous_mode',None)==BATCH:self.sample.set(False)
         self.previous_mode=m
         self.src_label.configure(text='Danh sách kênh · Tạo bản sao của examples/channels.csv và điền nguồn' if many else 'Mã clip hoặc mã kênh' if lib else 'MP4 gốc trên máy' if man else 'Link tập, kênh Spotify hoặc MP4 có SRT')
-        self.l1.configure(text='Kênh song song' if many else 'Bắt đầu' if man else 'Số clip')
+        self.l1.configure(text='Kênh song song' if many else 'Bắt đầu' if man else 'Điểm sàn (0–100)')
         self.l2.configure(text='Kho loại trùng (CSV hoặc Sheets, tùy chọn)' if many else 'Thời lượng' if man else 'Từ khóa ưu tiên')
         self.one.configure(state='disabled' if lib else 'normal')
         self.two.configure(state='disabled' if lib else 'normal')
         self.choose.configure(state='disabled' if lib else 'normal')
-        self.left.set('00:00' if man else 'Theo mã' if lib else '1')
+        self.left.set('00:00' if man else 'Theo mã' if lib else '1' if many else str(ranking.DEFAULT_MIN))
         self.right.set('01:15' if man else 'Theo kho gốc' if lib else '')
         self.source.set('')
         self.title.set('')
@@ -197,10 +196,10 @@ class App:
         if many:
             self.hlabel.configure(state='disabled')
             self.headline.configure(state='disabled')
-        self.hint.configure(text=('Mỗi dòng một tập. Bỏ chọn Chỉ kiểm tra để dựng. Chạy lại cùng tệp và thư mục để tiếp tục lô dở.' if many else
+        self.hint.configure(text=('Mỗi dòng một video. Mặc định xuất tất cả clip từ 70 điểm. Tùy chỉnh min_score theo từng dòng.' if many else
             'Nhập phút:giây. Chế độ này giữ nguyên tiếng và lời, không bíp hay thêm headline. Nhanh dùng khung giữa.' if man else
             'Nhập mã như K27-6. Peggy nguyên bản · Cold Open bắt buộc. Cần video ngang trong kho.' if lib else
-            '61–89 giây · Phụ đề Peggy nguyên bản · Cold Open bắt buộc 2–10 giây. Bỏ chọn Dựng thử để xuất nhiều clip.'))
+            'Tự xuất clip 61–89 giây theo nhóm 90–100, 80–89, 70–79. Điểm nằm trong tên MP4.'))
 
     def browse(self):
         f=filedialog.askopenfilename(filetypes=[('Danh sách CSV','*.csv')] if self.mode.get()==BATCH else [('Video MP4','*.mp4')])
@@ -266,8 +265,12 @@ class App:
                 self.batch=self.target.parent
             if self.batch:
                 self.reveal.configure(state='normal')
-                if self.mode.get()==BATCH:self.video=next(self.batch.glob('K[0-9][0-9]/*.mp4'),None)
-                elif not self.target:self.video=next(self.batch.rglob('*.mp4'),None)
+                if not self.target:
+                    pattern='[!.]*/*/*.mp4' if self.mode.get()==BATCH else '**/*.mp4'
+                    def score(path):
+                        prefix=path.name.split(' - ',1)[0]
+                        return int(prefix) if re.fullmatch(r'[0-9]{1,3}',prefix) else -1
+                    self.video=max(self.batch.glob(pattern),key=score,default=None)
             if self.video:self.play.configure(state='normal')
             self.log('Có lỗi. Kiểm tra thông báo phía trên.' if msg else
                      'Danh sách hợp lệ. Bỏ chọn Chỉ kiểm tra để bắt đầu dựng.' if self.is_check else
