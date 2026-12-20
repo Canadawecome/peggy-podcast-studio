@@ -83,6 +83,7 @@ class VideoTests(unittest.TestCase):
         with av.open(str(self.src)) as a, av.open(str(result)) as b:
             pts = [f.pts * f.time_base for f in a.decode(video=0)]
             frames = list(b.decode(video=0))
+            self.assertEqual((frames[0].width, frames[0].height), (3840, 2160))
             self.assertEqual(len(pts), 47)
             self.assertEqual(pts, [f.pts * f.time_base for f in frames])
             self.assertLess(frames[0].to_ndarray(format="bgr24").max(), 10)

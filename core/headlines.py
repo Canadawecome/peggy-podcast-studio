@@ -199,12 +199,12 @@ def locate(text,seconds,frames,split_ranges=()):
                    split=split,show_at=lead,face_samples=len(boxes),check_position=bool(overlap or not boxes))
 
 
-def overlay_filter(meta,seconds):
+def overlay_filter(meta,seconds,scale=1):
     # Render local text into an alpha PNG, never into an FFmpeg expression.
     # A finite sequence with eof_action=pass leaves the rest of the clip alone.
     fade=max(0,seconds-.20)
-    return (f"[1:v]format=rgba,fade=t=out:st={fade:.3f}:d=0.20:alpha=1[hd];"
-            f"[base][hd]overlay=x={meta['x']}:y={meta['y']}:eof_action=pass:"
+    return (f"[1:v]format=rgba,scale=iw*{scale}:ih*{scale}:flags=lanczos,fade=t=out:st={fade:.3f}:d=0.20:alpha=1[hd];"
+            f"[base][hd]overlay=x={meta['x']*scale}:y={meta['y']*scale}:eof_action=pass:"
             f"enable='between(t,{meta.get('show_at',0)},{seconds:.3f})':format=yuv420,format=yuv420p[outv]")
 
 

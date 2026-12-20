@@ -11,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 
+from video_size import dimensions
+
 
 STYLES = {"zyphx": "dialogue", "zyphx-gold": "gold", "zyphx-title": "title"}
 PEGGY = "peggy"
@@ -157,6 +159,7 @@ def prepare(cues, style="zyphx", y=None):
 
 def _encode(av, titles, video, silent, cues, font, start, duration, studio=None):
     """Preserve decoded timestamps, including variable frame intervals."""
+    import cv2
     with av.open(str(video)) as src:
         track = next((s for s in src.streams.video
                       if not s.disposition & av.stream.Disposition.attached_pic), None)
@@ -170,7 +173,7 @@ def _encode(av, titles, video, silent, cues, font, start, duration, studio=None)
             raise ValueError("Convert HDR to SDR before styling")
         if getattr(studio,"portrait",None) and track.sample_aspect_ratio and track.sample_aspect_ratio!=1:
             raise ValueError("Normalize video to square pixels first")
-        size = studio.prepare(w, h, cues) if studio else (w, h)
+        size = studio.prepare(w, h, cues) if studio else dimensions(w, h, "4k")
         painter = titles(*size, cues, font) if cues else None
         rate = track.base_rate or track.average_rate
         tb = track.time_base
@@ -211,6 +214,8 @@ def _encode(av, titles, video, silent, cues, font, start, duration, studio=None)
                 pixels = frame.to_ndarray(format="bgr24", src_colorspace=matrix)
                 if studio:
                     pixels = studio.draw(pixels, t)
+                elif size != (w, h):
+                    pixels = cv2.resize(pixels, size, interpolation=cv2.INTER_CUBIC)
                 stamped = painter.draw(pixels, t) if painter else pixels
                 new = av.VideoFrame.from_ndarray(stamped, format="bgr24").reformat(
                     format="yuv420p", dst_colorspace=output_matrix)

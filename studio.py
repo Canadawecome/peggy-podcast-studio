@@ -13,19 +13,8 @@ from peggy_camera import Camera
 from peggy_look import finish_frame
 from peggy_span import Span2x
 from studio_models import CACHE, models
+from video_size import dimensions, PORTRAIT_HD, PORTRAIT_4K
 from style_subs import render, position
-
-
-def dimensions(w, h, size):
-    """Fit the long side, preserving orientation and even dimensions for YUV420."""
-    if size == "source":
-        return w, h
-    long_edge = {"4k": 3840, "1080p": 1920}[size]
-    scale = long_edge / max(w, h)
-    result = tuple(2 * round(d * scale / 2) for d in (w, h))
-    if min(result) < 64:
-        raise ValueError("Unsupported aspect ratio")
-    return result
 
 
 class PortraitLayout:
@@ -54,9 +43,9 @@ class PortraitLayout:
 
     def frame(self, image, t):
         from portrait import compose
-        size = (1080,1920)
+        size = PORTRAIT_4K if max(image.shape[:2]) > 1920 else PORTRAIT_HD
         if image.shape[1] > image.shape[0] and len(self.at(t)) == 1:
-            size = (612,1088) if image.shape[0] <= 1080 else size
+            size = (612,1088) if image.shape[0] <= 1080 else PORTRAIT_HD
         return compose(image, self.at(t), size=size)
 
 
@@ -90,7 +79,7 @@ class Studio:
     def prepare(self, w, h, cues):
         self.output = dimensions(w, h, self.size)
         if self.portrait:
-            self.output = (2160,3840) if self.size == "4k" else (1080,1920)
+            self.output = PORTRAIT_4K if self.size == "4k" else PORTRAIT_HD
             for c in cues:
                 if c.get('y')==.69 and len(self.portrait.at((c['start']+c['end'])/2))==2:
                     c['y']=.50
@@ -139,8 +128,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("video", type=Path)
     parser.add_argument("-o", "--output", type=Path, help="New MP4 path")
-    parser.add_argument("--size", choices=("4k", "1080p", "source"))
-    parser.add_argument("--portrait", action="store_true", help="Recompose into 9:16, default 1080x1920")
+    parser.add_argument("--size", choices=("4k", "1080p", "source"), default="4k")
+    parser.add_argument("--portrait", action="store_true", help="Recompose into 9:16, default 2160x3840")
     parser.add_argument("--framing", choices=("auto","center","fit"),
                         help="Portrait layout. Auto follows faces, fit preserves the whole picture")
     parser.add_argument("--span", action="store_true", help="Also run SPAN for portrait clips")
@@ -161,7 +150,6 @@ def main():
     parser.add_argument("--tile", type=int, default=512, help="Max SPAN tile edge in pixels")
     parser.add_argument("--model-dir", type=Path, default=CACHE)
     args = parser.parse_args()
-    args.size = args.size or ("1080p" if args.portrait else "4k")
     if args.portrait and args.size == "source":
         parser.error("Use 1080p or 4k for portrait mode")
     if (args.span or args.framing) and not args.portrait:

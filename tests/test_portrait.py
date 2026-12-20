@@ -37,8 +37,8 @@ class FramingTests(unittest.TestCase):
     def test_lane_changes_even_in_the_middle_of_a_caption(self):
         cues=timed_cues([dict(start=0.,end=1.,word='Hello')],1.,[(0,.4)])
         f=Finish(cues,look=False)
-        image=np.zeros((1920,1080,3),np.uint8)
-        for split,t,row in [(True,.3,960),(False,.6,1325)]:
+        image=np.zeros((3840,2160,3),np.uint8)
+        for split,t,row in [(True,.3,1920),(False,.6,2650)]:
             out=f.stamp(image,split,t)
             pos=np.nonzero(out.max(axis=2)>80)[0]
             self.assertGreater(pos.size,0)
@@ -49,7 +49,7 @@ class FramingTests(unittest.TestCase):
         source=((i/30.,im,[],1.) for i,im in enumerate(images))
         f=Finish([],look=False)
         with patch.object(shorts,'_frames_for_grade',return_value=source):
-            out=[(round(t*30),int(im[960,540,0])) for t,im in
+            out=[(round(t*30),int(im[1920,1080,0])) for t,im in
                  shorts.edited_frames(None,[],{},[],finish=f)]
         self.assertEqual(out,[(i,i) for i in range(8)])
         self.assertEqual(f.frames,8)
@@ -81,10 +81,16 @@ class FramingTests(unittest.TestCase):
         im=np.random.default_rng(0).integers(0,255,size=(320,180,3),dtype=np.uint8)
         self.assertTrue(np.array_equal(im,compose(im,[[1,200,77]],size=(180,320))))
 
+    def test_classic_4k_single_split_and_fit(self):
+        image=np.zeros((360,640,3),np.uint8)
+        for points in ([], [[320,180,60]], [[160,160,60],[480,160,60]]):
+            with self.subTest(points=points):
+                self.assertEqual(shorts.frame_vertical(image,points,1.02).shape,(3840,2160,3))
+
     def test_no_model_picture(self):
         f=Finish([],look=False)
         out=f.draw(np.zeros((360,640,3),np.uint8),[],0.)
-        self.assertEqual(out.shape,(1920,1080,3))
+        self.assertEqual(out.shape,(3840,2160,3))
         self.assertEqual(f.report()['frames'],1)
 
     def test_captions_respect_edits_and_seam(self):
@@ -132,7 +138,7 @@ class EntryTests(unittest.TestCase):
             subprocess.run(args+['--no-subs'],cwd=Path(__file__).resolve().parents[1],check=True)
             data=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-of','json',str(target)]))
             v,a=data['streams']
-            self.assertEqual((v['width'],v['height'],int(v['nb_frames'])),(1080,1920,12))
+            self.assertEqual((v['width'],v['height'],int(v['nb_frames'])),(2160,3840,12))
             self.assertEqual(a['codec_type'],'audio')
             self.assertLess(abs(float(a['duration'])-1),.05)
             self.assertIn(v.get('sample_aspect_ratio','1:1'),('1:1','N/A'))

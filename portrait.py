@@ -10,8 +10,9 @@ from peggy_plan import plan
 from peggy_titles import PeggyTitles
 from studio_models import CACHE, SPAN, MODEL_SHA256, face_path, fetch
 
+from video_size import PORTRAIT_4K as OUT
+
 ROOT = Path(__file__).resolve().parent
-OUT = (1080, 1920)
 
 
 def compose(frame, points, zoom=1., size=OUT):
@@ -111,9 +112,11 @@ class Finish:
 
     def prepare(self, frame, points, t, zoom=1.):
         # The native 9:16 centre of a 1920x1080 shot is only 608 px wide.
-        # Work near that size for the film look, then composite text at 1080.
+        # Grade near the source crop size, then composite text at output resolution.
         size=(612,1088) if self.look and frame.shape[1]/frame.shape[0] > .57 and len(points)==1 else OUT
         if self.look and frame.shape[1]/frame.shape[0] > .57 and len(points)!=1:size=(720,1280)
+        if self.look and size != OUT and max(frame.shape[:2]) > 1920:
+            size=tuple(d*2 for d in size)
         if self.sr is not None:size=(612,1088)
         image=compose(frame,points,zoom,size)
         if self.look:

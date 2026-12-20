@@ -8,7 +8,7 @@ Dán link một tập Spotify có video, bấm **Dựng video** và nhận các 
 
 1. Cài Python 3.12 có Tk và FFmpeg kèm FFprobe trong PATH. Giải nén ZIP, mở `Mo Peggy Doc.cmd`. Lần đầu cần Internet để cài các thư viện còn thiếu và tải mô hình nhận diện mặt.
 2. Ở **Tự chọn đoạn**, dán link một tập Spotify công khai có hình và phụ đề, hoặc chọn MP4 có SRT cùng tên. Cũng có thể nhập kênh Spotify để lấy một tập phù hợp. Giữ nguyên thiết lập mặc định và bấm **Dựng video**.
-3. Chọn **Mở kết quả**. Mỗi clip tự động dài **61–89 giây sau dựng**, 1080 × 1920, 30 fps, H.264 và AAC. Bản nguồn và SRT gốc được giữ nguyên. Phần chọn nội dung được tối ưu cho hội thoại tiếng Anh.
+3. Chọn **Mở kết quả**. Mỗi clip tự động dài **61–89 giây sau dựng**, 4K dọc (2160 × 3840), 30 fps, H.264 và AAC. Bản nguồn và SRT gốc được giữ nguyên. Phần chọn nội dung được tối ưu cho hội thoại tiếng Anh.
 
 Ví dụ thư mục của một tập, tên video và điểm dưới đây dùng để minh họa
 
@@ -62,7 +62,7 @@ python studio.py episode.mp4 --portrait --start 90 --duration 65 -o portrait.mp4
 | `--span` | Bật thêm SPAN 2×. Chi phí tính toán cao, nhất là trên CPU. |
 | `--captions ass` | Dùng kiểu phụ đề karaoke cũ. |
 | `--captions peggy-compact` | Chọn lại kiểu phụ đề một dòng, tối đa 4 từ và tô vàng từ đang nói. |
-| `studio.py --portrait` | Dựng theo mốc, giữ lời và tiếng gốc. Chọn `--framing auto`, `center` hoặc `fit`. Có thể dùng `--size 4k`. |
+| `studio.py --portrait` | Dựng theo mốc, giữ lời và tiếng gốc. Chọn `--framing auto`, `center` hoặc `fit`. Mặc định 4K dọc. Dùng `--size 1080p` để giảm độ phân giải. |
 
 Chế độ tự chọn cần phụ đề gốc. Nếu đã có Whisper trên máy, Studio dùng thêm nhận dạng giọng để căn từ. Khi chưa có mô hình, các mốc có thể chỉ là ước lượng. Cắt theo mốc có thể chép lời nếu thiếu SRT. Nguồn SDR nên dùng pixel vuông và xoay đúng chiều trước khi đưa vào.
 
@@ -130,6 +130,8 @@ Lệnh trên thử nhanh màu, chuyển động và chữ. Nếu có `clip.srt`,
 Thêm `--timing srt` để ước lượng nhịp từ SRT và bỏ qua nhận giọng.
 
 ### Xuất 4K
+
+Video dựng mới mặc định có cạnh dài 3840 px. Peggy Dọc, Shorts, Classic, Batch và chế độ thêm headline xuất 2160 × 3840. Studio và `style_subs.py` giữ tỷ lệ khung hình gốc khi không chuyển sang khung dọc. Nguồn độ phân giải thấp được phóng lớn. Bản tải gốc giữ nguyên chất lượng nguồn.
 
 ```powershell
 .\.venv\Scripts\python.exe studio.py clip.mp4 --size 4k --srt clip.srt -o final.mp4

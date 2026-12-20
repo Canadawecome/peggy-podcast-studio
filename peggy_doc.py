@@ -105,7 +105,7 @@ class App:
         bar=tk.Frame(win,bg=NAVY,padx=26,pady=18)
         bar.pack(fill='x')
         tk.Label(bar,text='Peggy Dọc V2',font=('Segoe UI',20,'bold'),bg=NAVY,fg='white').pack(side='left')
-        tk.Label(bar,text='9:16     /     1080 × 1920',font=('Segoe UI',11,'bold'),bg=NAVY,fg='#8eead4').pack(side='right')
+        tk.Label(bar,text='9:16     /     4K  2160 × 3840',font=('Segoe UI',11,'bold'),bg=NAVY,fg='#8eead4').pack(side='right')
         body=tk.Frame(win,bg=BG,padx=26,pady=14)
         body.pack(fill='both',expand=True)
         body.columnconfigure(0,weight=1)

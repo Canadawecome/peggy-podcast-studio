@@ -213,7 +213,9 @@ def shade_text(image,split,opacity,layout=None):
     bands=[(960 if split else 1440,155)]
     if layout:
         bands.append((round(layout['y']+layout['height']/2),round(layout['height']/2)+90))
+    scale=len(image)/1920
     for center,radius in bands:
+        center,radius=round(center*scale),round(radius*scale)
         top=max(0,center-radius)
         bottom=min(len(image),center+radius)
         mask=_gradient(radius,opacity)[top-center+radius:bottom-center+radius]

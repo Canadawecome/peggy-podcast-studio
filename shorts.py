@@ -19,6 +19,7 @@ import clip_selection
 import headlines as hd
 import studio_edit as studio
 from studio_models import face_path
+from video_size import PORTRAIT_4K, PORTRAIT_HD
 from portrait import compose, Finish, timed_cues
 import speech_filter
 import pacing
@@ -261,7 +262,12 @@ def layouts(video, start, duration, audio=None, tracked=None):
             for i,pts in sorted(result.items())}
 
 
-def frame_vertical(frame, points, zoom=1.0):
+OUTPUT_SIZE = "%dx%d" % PORTRAIT_4K
+HEADLINE_SCALE = PORTRAIT_4K[0] // PORTRAIT_HD[0]
+
+
+def frame_vertical(frame, points, zoom=1.0, output=PORTRAIT_4K):
+    ow,oh = output
     h,w = frame.shape[:2]
     def crop(point, split):
         x,y,size = point
@@ -275,18 +281,20 @@ def frame_vertical(frame, points, zoom=1.0):
             cw,ch=width/zoom,height/zoom
             x0=min(w-cw,max(0,xf-(xf-left)/zoom))
             y0=min(h-ch,max(0,yf-(yf-top)/zoom))
-            sx,sy=cw/1080,ch/1920
+            sx,sy=cw/ow,ch/oh
             m=np.float32([[sx,0,x0+(sx-1)/2],[0,sy,y0+(sy-1)/2]])
-            return cv2.warpAffine(frame,m,(1080,1920),flags=cv2.INTER_LINEAR|cv2.WARP_INVERSE_MAP,borderMode=cv2.BORDER_REPLICATE)
-        return cv2.resize(frame[top:top+height,left:left+width],(1080,960 if split else 1920))
+            return cv2.warpAffine(frame,m,output,flags=cv2.INTER_LINEAR|cv2.WARP_INVERSE_MAP,borderMode=cv2.BORDER_REPLICATE)
+        return cv2.resize(frame[top:top+height,left:left+width],(ow,oh//2 if split else oh))
     if len(points)==2:
         return np.vstack([crop(p,True) for p in points])
     if points and points[0][2] > 35:
         return crop(points[0],False)
     back = cv2.resize(frame[:,w//3:2*w//3],(36,64))
-    canvas = cv2.resize(cv2.GaussianBlur(back,(15,15),6),(1080,1920))
+    canvas = cv2.resize(cv2.GaussianBlur(back,(15,15),6),output)
     canvas = cv2.convertScaleAbs(canvas,alpha=.42)
-    canvas[656:1264] = cv2.resize(frame,(1080,608))
+    panel = round(ow*9/32)*2
+    top = (oh-panel)//2
+    canvas[top:top+panel] = cv2.resize(frame,(ow,panel))
     return canvas
 
 
@@ -315,21 +323,21 @@ def render(video, words, pick, target):
                 for i,fr in enumerate(pipe_frames(video,start,seconds,640,360,5)):
                     t=i/5
                     pts=scenes[max(s for s in indices if s<=t*30)]
-                    yield t, frame_vertical(fr,pts)
+                    yield t, frame_vertical(fr,pts,output=PORTRAIT_HD)
             img,layout=hd.locate(pick["headline"],seconds,opening(),split)
             img.save(folder/"headline.png")
             pick["layout"]=layout
-            graph="[0:v]"+vf+"[base];"+hd.overlay_filter(layout,seconds).replace("[1:v]","[2:v]")
+            graph="[0:v]"+vf+"[base];"+hd.overlay_filter(layout,seconds,HEADLINE_SCALE).replace("[1:v]","[2:v]")
             mix=[*hd.picture_input(seconds),"-filter_complex_threads","3","-filter_complex",graph,
                  "-map","[outv]","-map","1:a:0"]
         cmd = ["ffmpeg","-nostdin","-v","error","-f","rawvideo","-pix_fmt","bgr24",
-               "-s","1080x1920","-r","30","-i","-","-ss",str(start),"-t",str(duration),
+               "-s",OUTPUT_SIZE,"-r","30","-i","-","-ss",str(start),"-t",str(duration),
                "-i",str(video),*mix,
                *encoder(),"-pix_fmt","yuv420p","-c:a","aac","-b:a","192k","-movflags","+faststart",
                "-metadata","title="+pick["video_title"],"-shortest","ready.mp4"]
         points = []
         with sp.Popen(cmd,stdin=sp.PIPE,cwd=folder) as process:
-            for i, frame in enumerate(pipe_frames(video,start,duration,1920,1080,30)):
+            for i, frame in enumerate(pipe_frames(video,start,duration,*PORTRAIT_4K[::-1],30)):
                 points = scenes.get(i,points)
                 process.stdin.write(memoryview(np.ascontiguousarray(frame_vertical(frame,points))))
             process.stdin.close()
@@ -363,11 +371,10 @@ def _frames_for_grade(video,spans,scenes,events,preview,rows,finish):
         if preview:
             remaining=preview*30-pacing.frame_at(rows,current)
             n=min(n,max(1,math.ceil(1.05*remaining)+1))
-        fps,w,h=(5,640,360) if preview else (30,1920,1080)
-        if finish or preview:
-            iw,ih,_=probe(video)
-            factor=min((640 if preview else 1920)/max(iw,ih),1.)
-            w,h=max(2,round(iw*factor)),max(2,round(ih*factor))
+        fps=5 if preview else 30
+        iw,ih,_=probe(video)
+        factor=min((640 if preview else max(PORTRAIT_4K))/max(iw,ih),1.)
+        w,h=max(2,round(iw*factor)),max(2,round(ih*factor))
         step=30//fps
         emitted=0
         for i,fr in enumerate(pipe_frames(video,a/30,n/30,w,h,fps)):
@@ -391,7 +398,7 @@ def edited_frames(video,spans,scenes,events,preview=0,rows=None,shade=0,layout=N
     import os
     source=_frames_for_grade(video,spans,scenes,events,preview,rows,finish)
     if not finish:
-        for t,frame,points,gain in source:yield t,compose(frame,points,gain)
+        for t,frame,points,gain in source:yield t,compose(frame,points,gain,size=PORTRAIT_HD if preview else PORTRAIT_4K)
         return
     # State-dependent tracking and subtitles run in order. Only grade is parallel.
     # Bound the queue: a multi-minute clip must never accumulate in RAM.
@@ -460,10 +467,10 @@ def render_studio(video, audio, words, pick, target, args):
             img,layout=hd.locate(pick['headline'],seconds,frames,split)
             img.save(folder/'headline.png')
             pick['layout']=layout
-            graph='[0:v]'+vf+'[base];'+hd.overlay_filter(layout,seconds).replace('[1:v]','[2:v]')
+            graph='[0:v]'+vf+'[base];'+hd.overlay_filter(layout,seconds,HEADLINE_SCALE).replace('[1:v]','[2:v]')
             mix=[*hd.picture_input(seconds),'-filter_complex_threads','3','-filter_complex',graph,
                 '-map','[outv]','-map','1:a:0']
-        cmd=['ffmpeg','-v','error','-nostdin','-f','rawvideo','-pix_fmt','bgr24','-s','1080x1920',
+        cmd=['ffmpeg','-v','error','-nostdin','-f','rawvideo','-pix_fmt','bgr24','-s',OUTPUT_SIZE,
              '-r','30','-i','-','-i','mix.wav',*mix,*encoder(),'-pix_fmt','yuv420p','-c:a','aac',
              '-b:a','192k','-ar','48000','-metadata','title='+pick['video_title'],'-movflags','+faststart','ready.mp4']
         with sp.Popen(cmd,stdin=sp.PIPE,cwd=folder) as proc:
@@ -486,7 +493,7 @@ def render_studio(video, audio, words, pick, target, args):
         a=next(x for x in info if x['codec_type']=='audio')
         if not args.short and not all(61 <= t <= 89 for t in (count/30, float(v['duration']), float(metadata['format']['duration']))):
             raise ValueError('MP4 ngoài khoảng 61–89 giây.')
-        if (v['width'],v['height'])!=(1080,1920) or int(v['nb_frames'])!=count or abs(float(a['duration'])-count/30)>.04 or abs(float(v['duration'])-count/30)>.04:
+        if (v['width'],v['height'])!=PORTRAIT_4K or int(v['nb_frames'])!=count or abs(float(a['duration'])-count/30)>.04 or abs(float(v['duration'])-count/30)>.04:
             raise ValueError('Sai thời lượng, hình hoặc tiếng của '+pick['clip'])
         if target.exists():raise FileExistsError(target)
         if cues:
@@ -688,10 +695,10 @@ def library(args,enabled,parser):
 
 
 def encoder():
-    ok=sp.run(["ffmpeg","-v","error","-f","lavfi","-i","color=s=1080x1920",
+    ok=sp.run(["ffmpeg","-v","error","-f","lavfi","-i","color=s="+OUTPUT_SIZE,
                "-frames:v","1","-c:v","h264_nvenc","-f","null","-"],capture_output=True).returncode==0
     if ok:
-        return ["-c:v","h264_nvenc","-preset","p5","-cq","18","-b:v","0","-maxrate","10M","-bufsize","18M"]
+        return ["-c:v","h264_nvenc","-preset","p5","-cq","18","-b:v","0","-maxrate","40M","-bufsize","72M"]
     return ["-c:v","libx264","-preset","veryfast","-crf","18"]
 
 
@@ -792,7 +799,9 @@ def overlay_existing(video, pick, target, preview):
         pick['layout']=layout
         if layout['check_position']:
             print('Nên xem lại vị trí chữ ở',pick['clip'],flush=True)
-        graph='[0:v]setsar=1[base];'+hd.overlay_filter(layout,seconds)
+        width,height = PORTRAIT_HD if preview else PORTRAIT_4K
+        graph=f'[0:v]scale={width}:{height}:flags=lanczos,setsar=1[base];'+hd.overlay_filter(
+            layout,seconds,1 if preview else HEADLINE_SCALE)
         cmd=['ffmpeg','-nostdin','-hide_banner','-v','error','-threads','3','-i',str(video),
              *hd.picture_input(seconds),'-filter_complex_threads','3','-filter_complex',graph,'-map','[outv]']
         if preview:
@@ -806,7 +815,7 @@ def overlay_existing(video, pick, target, preview):
         if not preview:
             before=probe(video)
             after=probe(folder/dest)
-            if abs(after[2]-before[2])>.12 or after[:2]!=before[:2]:
+            if abs(after[2]-before[2])>.12 or after[:2]!=PORTRAIT_4K:
                 raise ValueError('Kích thước hoặc thời lượng không khớp. '+pick['clip'])
         (folder/dest).rename(target)
 
@@ -895,8 +904,8 @@ def existing(args, out):
     for k,f in by_code.items():
         if k not in entries and not args.headline:
             raise ValueError('Thiếu headline cho '+k+'. Dùng --headline hoặc --headlines.')
-        if f.suffix.lower()!='.mp4' or probe(f)[:2]!=(1080,1920):
-            raise ValueError('Cần MP4 dọc 1080 × 1920: '+f.name)
+        if f.suffix.lower()!='.mp4' or probe(f)[:2] not in (PORTRAIT_HD,PORTRAIT_4K):
+            raise ValueError('Cần MP4 dọc 1080 × 1920 hoặc 2160 × 3840: '+f.name)
         p=dict(clip=k,text='',source_id=hd.signature(f))
         if archive:
             r=selected[k]
