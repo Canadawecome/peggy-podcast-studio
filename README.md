@@ -52,6 +52,28 @@ python shorts.py episode.mp4 --min-score 80 --output renders
 python studio.py episode.mp4 --portrait --start 90 --duration 65 -o portrait.mp4
 ```
 
+### Xuất biến thể media tùy chọn
+
+Nguồn luôn được giữ nguyên. `tools/export_variant.py` tạo một bản giao mới
+với metadata container đã xóa, GOP cố định và âm thanh AAC. H.265 dùng
+`hevc_nvenc` khi máy có NVENC, hoặc có thể chọn `libx265` để chạy bằng CPU.
+Các thay đổi hình và tiếng đều bị giới hạn để tránh làm giảm trải nghiệm xem.
+
+```powershell
+# H.265 NVENC, 29.97 fps, GOP 60, crop 3% mỗi cạnh, fade đầu/cuối
+python tools/export_variant.py input.mp4 -o output.mp4 --fps 30000/1001 `
+  --crop 0.03 --fade 0.20
+
+# Máy không có NVENC
+python tools/export_variant.py input.mp4 -o output.mp4 --codec libx265
+```
+
+Các tùy chọn gồm `--speed 0.97..1.03`, `--eq`, `--unsharp`, `--grain`,
+`--audio-pitch 0.95..1.05`, `--audio-eq` và `--ambience file.wav
+--ambience-db -18`. `--mirror` nên chỉ dùng khi hình không có chữ hoặc logo
+cần đọc. Không dùng nhiều hiệu ứng cùng lúc. Hãy xem lại bản xuất và quyền
+sử dụng nội dung trước khi đăng.
+
 | Chế độ | Hành vi |
 | --- | --- |
 | `shorts.py` | Chọn đoạn 61–89 giây, tránh đoạn trùng theo thời gian và lời, chuyển câu mở lên đầu, điều chỉnh nhịp, kiểm tra câu kết, thêm headline và chữ Peggy. Ưu tiên hội thoại tiếng Anh. Mặc định xuất mọi đoạn đạt từ 70 điểm. |
@@ -153,6 +175,14 @@ Các mốc trong JSON tính từ đầu nguồn. JSON của bản xem thử ch�
 | `--font "fonts/Bestoom Bold.otf"` | Dùng phông cục bộ mà bạn có quyền sử dụng. |
 | `--tile 256` | Giảm kích thước mỗi vùng SPAN khi thiếu bộ nhớ. |
 | `--plan final.json` | Dùng lại phụ đề đã kiểm tra thay cho nhận giọng. |
+| `--pip-overlay overlay.png --pip-opacity 0.02` | Thêm một lớp PiP nhẹ ở góc phải dưới. |
+| `--light-sweep 0.04` | Quét sáng chuyển động với độ đậm thấp. |
+| `--brightness-amp 0.02 --brightness-period 8` | Dao động brightness nhẹ theo chu kỳ. |
+| `--subtitle-blur 0,0.78,1,0.12` | Làm mờ vùng phụ đề cứng trước khi vẽ phụ đề mới. |
+
+Các hiệu ứng này chạy trong Studio trước bước vẽ phụ đề. PiP nhận ảnh PNG/JPG
+và giữ alpha nếu ảnh có kênh trong suốt. Độ đậm PiP được giới hạn ở 3% để
+giữ hình tự nhiên. Vùng blur dùng tọa độ chuẩn hóa `x,y,w,h` từ 0 đến 1.
 
 ### Tăng tốc SPAN trên Windows
 

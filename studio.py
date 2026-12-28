@@ -51,7 +51,9 @@ class PortraitLayout:
 
 class Studio:
     def __init__(self, *, size="4k", plan=None, no_subs=False, ai=True, provider="auto",
-                 tile=512, model_dir=CACHE, max_zoom=1.09, portrait=None, span=True):
+                 tile=512, model_dir=CACHE, max_zoom=1.09, portrait=None, span=True,
+                 pip_overlay=None, pip_opacity=0.0, light_sweep=0.0,
+                 brightness_amp=0.0, brightness_period=8.0, subtitle_blur=None):
         self.size = size
         self.plan = plan
         self.no_subs = no_subs
@@ -63,6 +65,13 @@ class Studio:
         self.sr = None
         self.portrait = portrait
         self.span = span
+        self.pip_overlay = Path(pip_overlay) if pip_overlay else None
+        self.pip_opacity = float(pip_opacity)
+        self.light_sweep = float(light_sweep)
+        self.brightness_amp = float(brightness_amp)
+        self.brightness_period = float(brightness_period)
+        self.subtitle_blur = subtitle_blur
+        self._pip = None
 
     def captions(self):
         if self.no_subs:
@@ -84,6 +93,19 @@ class Studio:
                 if c.get('y')==.69 and len(self.portrait.at((c['start']+c['end'])/2))==2:
                     c['y']=.50
         self.frames = self.tracked = 0
+        if not 0 <= self.pip_opacity <= .03:
+            raise ValueError("PiP opacity must be between 0 and 0.03")
+        if not 0 <= self.light_sweep <= .10:
+            raise ValueError("Light sweep opacity must be between 0 and 0.10")
+        if not 0 <= self.brightness_amp <= .10 or self.brightness_period <= 0:
+            raise ValueError("Brightness amplitude must be 0..0.10 and period positive")
+        if self.subtitle_blur is not None:
+            if len(self.subtitle_blur) != 4 or any(not 0 <= float(x) <= 1 for x in self.subtitle_blur):
+                raise ValueError("subtitle_blur must be x,y,w,h in normalized coordinates")
+        if self.pip_overlay:
+            self._pip = cv.imread(str(self.pip_overlay), cv.IMREAD_UNCHANGED)
+            if self._pip is None:
+                raise ValueError(f"PiP overlay not found or unreadable: {self.pip_overlay}")
         face = None
         # Avoid downsampling a large source just to upscale it again.
         if self.ai and self.span and max(w, h) <= 1920:
@@ -109,19 +131,55 @@ class Studio:
         y = self.sr(frame) if self.sr else cv.cvtColor(frame, cv.COLOR_BGR2GRAY)
         image = finish_frame(frame, y, eyes, pulse)
         w, h = self.output
-        if zoom == 1 and image.shape[:2] == (h, w):
-            return image
-        sx, sy = w * zoom / image.shape[1], h * zoom / image.shape[0]
-        transform = np.float32([[sx, 0, (1-zoom)*w*ax + (sx-1)/2],
-                                [0, sy, (1-zoom)*h*ay + (sy-1)/2]])
-        return cv.warpAffine(image, transform, (w, h), flags=cv.INTER_CUBIC,
-                             borderMode=cv.BORDER_REPLICATE)
+        if zoom != 1 or image.shape[:2] != (h, w):
+            sx, sy = w * zoom / image.shape[1], h * zoom / image.shape[0]
+            transform = np.float32([[sx, 0, (1-zoom)*w*ax + (sx-1)/2],
+                                    [0, sy, (1-zoom)*h*ay + (sy-1)/2]])
+            image = cv.warpAffine(image, transform, (w, h), flags=cv.INTER_CUBIC,
+                                  borderMode=cv.BORDER_REPLICATE)
+        if self._pip is not None and self.pip_opacity:
+            overlay = self._pip
+            if overlay.shape[2] == 4:
+                alpha = overlay[:, :, 3].astype(np.float32) / 255 * self.pip_opacity
+                overlay = overlay[:, :, :3]
+            else:
+                alpha = np.full(overlay.shape[:2], self.pip_opacity, np.float32)
+            ow = max(16, int(w * .28))
+            oh = max(16, round(overlay.shape[0] * ow / overlay.shape[1]))
+            overlay = cv.resize(overlay, (ow, oh), interpolation=cv.INTER_AREA)
+            alpha = cv.resize(alpha, (ow, oh), interpolation=cv.INTER_AREA)
+            x, y0 = w - ow - max(12, w // 40), h - oh - max(12, h // 40)
+            x, y0 = max(0, x), max(0, y0)
+            roi = image[y0:y0+oh, x:x+ow].astype(np.float32)
+            a = alpha[:roi.shape[0], :roi.shape[1], None]
+            image[y0:y0+roi.shape[0], x:x+roi.shape[1]] = (roi * (1-a) + overlay[:roi.shape[0], :roi.shape[1]] * a).astype(np.uint8)
+        if self.light_sweep:
+            phase = (t % 4.0) / 4.0
+            center = int((w + h) * phase - h)
+            yy, xx = np.indices((h, w))
+            band = np.exp(-((xx + yy - center) / max(32, w * .08)) ** 2).astype(np.float32)
+            image = np.clip(image.astype(np.float32) * (1 + band[..., None] * self.light_sweep), 0, 255).astype(np.uint8)
+        if self.brightness_amp:
+            gain = 1 + self.brightness_amp * math.sin(2 * math.pi * t / self.brightness_period)
+            image = np.clip(image.astype(np.float32) * gain, 0, 255).astype(np.uint8)
+        if self.subtitle_blur:
+            nx, ny, nw, nh = map(float, self.subtitle_blur)
+            x0, y0 = int(w*nx), int(h*ny)
+            x1, y1 = min(w, int(w*(nx+nw))), min(h, int(h*(ny+nh)))
+            if x1 > x0 and y1 > y0:
+                roi = image[y0:y1, x0:x1]
+                image[y0:y1, x0:x1] = cv.GaussianBlur(roi, (0, 0), max(2, min(w, h)*.006))
+        return image
 
     def report(self):
         return dict(width=self.output[0], height=self.output[1], frames=self.frames,
                     portrait=self.portrait.mode if self.portrait else None,
                     frames_with_eyes=self.tracked, provider=self.sr.provider if self.sr else None,
-                    span=bool(self.sr), yunet=self.ai, max_zoom=self.max_zoom)
+                    span=bool(self.sr), yunet=self.ai, max_zoom=self.max_zoom,
+                    pip_overlay=str(self.pip_overlay) if self.pip_overlay else None,
+                    pip_opacity=self.pip_opacity, light_sweep=self.light_sweep,
+                    brightness_amp=self.brightness_amp, brightness_period=self.brightness_period,
+                    subtitle_blur=self.subtitle_blur)
 
 
 def main():
@@ -149,6 +207,12 @@ def main():
     parser.add_argument("--provider", choices=("auto", "cpu", "cuda", "dml"), default="auto")
     parser.add_argument("--tile", type=int, default=512, help="Max SPAN tile edge in pixels")
     parser.add_argument("--model-dir", type=Path, default=CACHE)
+    parser.add_argument("--pip-overlay", type=Path, help="Overlay image/video frame in the lower-right")
+    parser.add_argument("--pip-opacity", type=float, default=0.0, help="PiP opacity, 0..0.03")
+    parser.add_argument("--light-sweep", type=float, default=0.0, help="Moving light opacity, 0..0.10")
+    parser.add_argument("--brightness-amp", type=float, default=0.0, help="Brightness oscillation amplitude, 0..0.10")
+    parser.add_argument("--brightness-period", type=float, default=8.0, help="Brightness cycle in seconds")
+    parser.add_argument("--subtitle-blur", help="Normalized x,y,w,h region to blur before captions")
     args = parser.parse_args()
     if args.portrait and args.size == "source":
         parser.error("Use 1080p or 4k for portrait mode")
@@ -169,9 +233,13 @@ def main():
         sibling = args.video.with_suffix(".srt")
         if sibling.is_file():
             srt = sibling
+    blur = tuple(args.subtitle_blur.split(',')) if args.subtitle_blur else None
     studio = Studio(size=args.size, plan=args.plan, no_subs=args.no_subs, ai=not args.no_ai,
                     provider=args.provider, tile=args.tile, model_dir=args.model_dir,
-                    max_zoom=args.max_zoom)
+                    max_zoom=args.max_zoom, pip_overlay=args.pip_overlay,
+                    pip_opacity=args.pip_opacity, light_sweep=args.light_sweep,
+                    brightness_amp=args.brightness_amp, brightness_period=args.brightness_period,
+                    subtitle_blur=blur)
     suffix = "portrait" if args.portrait else "studio"
     output = args.output or args.video.with_suffix(f".{suffix}-{args.size}.mp4")
     try:
